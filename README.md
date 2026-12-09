@@ -8,6 +8,8 @@
 
 このディレクトリで PowerShell 7 を開く。Node.js 24 LTS と npm を使用する。初回の依存取得には npm レジストリへの接続が必要。ビルド済み CLI とテストはネットワーク接続を使用しない。
 
+GitHub Actions の `Windows tests` はPRと `main` の更新時に、Windows・Node.js 24でロックファイルから `npm ci` を実行し、`npm test` でDPAPIを含む既存テストを実行する。テストデータは架空データを使う。
+
 ```powershell
 npm.cmd ci --ignore-scripts --no-audit --no-fund
 npm.cmd run build
