@@ -33,6 +33,16 @@ export const demoProfile: Profile = {
     complete: true,
     canonicalKinds: true,
 };
+const paypayCardHeaders = [
+    '利用日/キャンセル日', '利用店名・商品名', '利用者', '決済方法', '支払区分', '利用金額',
+    '手数料', '支払総額', '当月支払金額', '翌月以降繰越金額', '調整額', '当月お支払日',
+];
+const isPaypayCardHeader = (headers: string[]) => headers.length === paypayCardHeaders.length
+    && paypayCardHeaders.every((label, index) => headers[index] === label);
+const paypayCardColumns: Profile['columns'] = {
+    date: '利用日/キャンセル日', merchant: '利用店名・商品名', original: '利用金額',
+    payment: '当月支払金額', due: '当月お支払日',
+};
 
 export function readProfile(input: unknown): Profile {
     if (!input || typeof input !== 'object') throw new Error('INVALID_PROFILE');
@@ -84,12 +94,17 @@ function readCsv(bytes: Uint8Array, encoding: unknown) {
     const headers = records.shift();
     if (!headers || headers.length < 2 || headers.length > 100 || headers.some(header => !header.trim())
         || new Set(headers).size !== headers.length || records.length > 10000) throw new Error('CSV_FORMAT');
+    const labels = headers.map(header => header.normalize('NFKC').trim());
+    if (['取引日', '出金金額(円)', '入金金額(円)', '取引内容', '取引先'].every(label => labels.includes(label))) {
+        throw new Error('PAYPAY_TRANSACTION_HISTORY');
+    }
     return { headers, records, encoding: decoded.encoding };
 }
 
 export function inspectCsv(bytes: Uint8Array, encoding: unknown) {
     const { headers, records, encoding: used } = readCsv(bytes, encoding);
-    return { headers, count: records.length, encoding: used };
+    return { headers, count: records.length, encoding: used,
+        suggestedColumns: isPaypayCardHeader(headers) ? paypayCardColumns : null };
 }
 
 function string(value: unknown): string {
@@ -189,14 +204,16 @@ export function prepareCsv(bytes: Uint8Array, encoding: unknown, profile: Profil
     const entry = base(form, accountId, 'manual_csv');
     const mappings = new Map(Object.entries(profile.columns).map(([name, label]) => [name, data.headers.indexOf(label)]));
     const pick = (record: string[], field: Field) => record[mappings.get(field) ?? -1]?.trim() ?? '';
-    const csvMonth = same(data.records.map(row => pick(row, 'month')).filter(Boolean).map(month));
+    const csvDue = same(data.records.map(row => pick(row, 'due')).filter(Boolean).map(date));
+    const cardFormat = isPaypayCardHeader(data.headers) && profile.columns.due === paypayCardColumns.due;
+    const csvMonth = same(data.records.map(row => pick(row, 'month')).filter(Boolean).map(month))
+        ?? (cardFormat && csvDue ? csvDue.slice(0, 7) : null);
     const selected = string(form.month);
     if ((!csvMonth && form.confirmMonth !== true) || (!csvMonth && !selected)) throw new Error('MONTH_CONFIRMATION');
     if (csvMonth && selected && csvMonth !== month(selected)) throw new Error('MONTH_MISMATCH');
 
     const csvTotal = same(data.records.map(row => pick(row, 'total')).filter(Boolean).map(amount));
     const inputTotal = amount(string(form.total));
-    const csvDue = same(data.records.map(row => pick(row, 'due')).filter(Boolean).map(date));
     const inputDue = date(string(form.due));
     if ((csvTotal !== null && inputTotal !== null && csvTotal !== inputTotal)
         || (csvDue && inputDue && csvDue !== inputDue)) throw new Error('CSV_SUPPLEMENT_CONFLICT');

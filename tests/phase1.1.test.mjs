@@ -69,6 +69,25 @@ test('format changes, mandatory fields, oversized files and HTML are rejected', 
     assert.throws(() => load(Buffer.from(csv.toString().replace(/2026-12-04/g, '2026-02-30'))), /INVALID_SCHEMA/);
 });
 
+test('PayPay transaction history is rejected during inspection and import', () => {
+    const history = Buffer.from('取引日,出金金額（円）,入金金額（円）,取引内容,取引先\n');
+    assert.throws(() => inspectCsv(history, 'utf-8'), /PAYPAY_TRANSACTION_HISTORY/);
+    assert.throws(() => load(history), /PAYPAY_TRANSACTION_HISTORY/);
+});
+
+test('observed PayPay card header suggests columns and uses the payment date for the month', () => {
+    const header = '利用日/キャンセル日,利用店名・商品名,利用者,決済方法,支払区分,利用金額,手数料,支払総額,当月支払金額,翌月以降繰越金額,調整額,当月お支払日';
+    const bill = Buffer.from(header + '\n2026/12/04,架空店舗,架空利用者,カード,分割,9000,300,9300,3100,6200,0,2027/1/27\n');
+    const inspection = inspectCsv(bill, 'utf-8');
+    const profile = readProfile({ headers: inspection.headers, columns: inspection.suggestedColumns, complete: false });
+    const entry = load(bill, { month: '', confirmMonth: false }, profile);
+    assert.equal(entry.snapshot.billing_month, '2027-01');
+    assert.equal(entry.snapshot.rows[0].payment_amount_yen, 3100);
+    assert.equal(entry.snapshot.rows[0].original_amount_yen, 9000);
+    assert.equal(entry.snapshot.official_total_yen, null);
+    assert.throws(() => load(bill, { month: '2027-02' }, profile), /MONTH_MISMATCH/);
+});
+
 test('file month must agree with the form, and files lacking it require confirmation', () => {
     assert.throws(() => load(csv, { month: '2027-02' }), /MONTH_MISMATCH/);
     assert.throws(() => load(Buffer.from(csv.toString().replace('2027-01,2026-12-04', '2027-02,2026-12-04'))), /INCONSISTENT_CSV/);

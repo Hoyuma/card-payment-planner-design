@@ -22,6 +22,9 @@ const errors = {
     CSV_FORMAT: 'CSVの構造または行数を確認してください。',
     INVALID_PROFILE: '利用日、店舗、利用額または当月支払額の列を確認してください。',
     CSV_HEADERS_UNVERIFIED: '検証した列名と一致しません。',
+    CSV_INSPECTION_REQUIRED: '先に「列名と件数を確認」を押してください。',
+    CSV_COLUMN_CONFIRMATION_REQUIRED: '列と金額の意味を照合したら、「公式の確定請求CSVと照合し、列と金額の意味を確認した」にチェックしてください。',
+    PAYPAY_TRANSACTION_HISTORY: 'これはPayPayの取引履歴CSVです。アプリの「カード」→「請求明細」で確定月を選び、「明細出力」からCSVを取得してください。',
     MONTH_MISMATCH: 'CSVの支払月と指定した月が一致しません。',
     MONTH_CONFIRMATION: '支払月を指定し、公式アプリの表示と照合してください。',
     ACCOUNT_CONFIRMATION: '匿名別名は先頭が英字の英字・ハイフン・アンダースコア24文字以内です。対象も確認してください。',
@@ -37,6 +40,7 @@ const errors = {
     LOCAL_STORAGE_FAILURE: 'ローカル記録を読み書きできませんでした。',
     PREVIEW_REQUIRED: 'もう一度プレビューしてください。',
 };
+errors.DEMO_CSV_ONLY = 'この画面は架空CSV用です。PowerShellで import-ui --memory を起動してカード請求明細を照合してください。';
 
 const notice = (text, error = false) => {
     get('message').textContent = text;
@@ -179,6 +183,7 @@ get('inspect').addEventListener('click', () => void action(async () => {
         select.id = 'map-' + key;
         select.add(new Option('指定なし', ''));
         for (const name of data.headers) select.add(new Option(name, name));
+        select.value = data.suggestedColumns?.[key] ?? '';
         label.append(select);
         get('mapping').append(label);
     }
@@ -199,7 +204,8 @@ formElement.addEventListener('submit', event => {
             if (!selectedFile) throw new Error('CSV_SIZE');
             let profile;
             if (mode !== 'demo') {
-                if (!verifiedHeaders || !get('verified').checked) throw new Error('CSV_HEADERS_UNVERIFIED');
+                if (!verifiedHeaders) throw new Error('CSV_INSPECTION_REQUIRED');
+                if (!get('verified').checked) throw new Error('CSV_COLUMN_CONFIRMATION_REQUIRED');
                 const columns = {};
                 for (const key of Object.keys(roleLabels)) {
                     const value = get('map-' + key).value;
