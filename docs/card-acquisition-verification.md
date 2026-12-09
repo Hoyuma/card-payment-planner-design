@@ -1,8 +1,8 @@
-# Phase 1 検証報告
+# カード明細取得の検証報告
 
-最新結果は [STATUS.md](../STATUS.md) と [Phase 1.1 検証と引き継ぎ](phase1.1-handoff.md)。PayPayカードの実CSVでは再起動後の再読込と重複拒否まで本人が確認済み。Phase 1Aの履歴を以下に保持。
+最新結果は [STATUS.md](../STATUS.md) と [PayPay取込の受け入れと引き継ぎ](paypay-import-acceptance.md)。PayPayカードの実CSVでは再起動後の再読込と重複拒否まで本人が確認済み。Phase 1Aの履歴を以下に保持。
 
-## 2026-12-10 JST — Phase 1A
+## 2026-12-10 JST — オフライン基盤
 
 - 初期仕様は「クレジットカード支払い予定管理基盤 — 開発設計書」v1.0（2026-12-09 JST）。ソースはこのチャットの作業領域に新規作成。Git の初期化・公開なし。
 - 実行環境は Windows 11 Pro 64ビット、PowerShell 7.6.9、Node.js 24.21.0 LTS、npm 11.19.0、Git 2.56.0.windows.1。PowerShell 実行ポリシーは RemoteSigned のまま使用。Node 24 は [公式リリース表](https://nodejs.org/en/about/previous-releases) で LTS を確認。
@@ -13,14 +13,14 @@
 - 実データ保存先の候補は `%LOCALAPPDATA%\CardPaymentPlanner`。未作成のため対象ACLは未確認。BitLocker の照会は権限不足で確認できなかった。実データの読み込みと保存は無効。架空データでキャンセル・障害時の復旧を含む全ケースまで検証した段階ではない。
 - CSV試験範囲は合成形式のUTF-8、UTF-8 BOM、引用符とセル内改行、不正UTF-8・未知ヘッダ・過大入力の拒否。実CSVの文字コード、金額表記、ヘッダは手動調査後に決定する。
 
-## Phase 1A 時点の会社別評価
+## 基礎実装時点の会社別評価
 
 [規約台帳](provider-policy.md) に自動操作の方式別状態を記録。3社とも PENDING。実画面・認証・実明細・会社別CSVとの突合結果はいずれも NOT_TESTED。DOMのラベル・パス・列定義は UNVERIFIED。
 
 次は Phase 1B の本人による手動調査。[会社別取得仕様](provider-matrix.md) の確認票を使う。再開時は `.\scripts\run.ps1 doctor` で環境とゲート状態を確認する。Phase 2 の方式選定は Phase 1 全体の結果を受けて判断する。
 
-## 2026-12-10 JST — Phase 1.1 追加検証
+## 2026-12-10 JST — 手動CSV取得とPayPay取込の検証
 
 三井住友カードと楽天カードの明細CSVを本人が手動取得できた。ローカルで各1ファイルの文字コードと行構成を確認し、現行のCSV形式検査の結果を記録した。対象の確定月は両社とも画面の請求額と一致したと本人が確認した。補助行の意味と両社の取込保存は確認待ち。[会社別取得仕様](provider-matrix.md)
 
-オフラインテスト26件を再実行し、全件合格。Windowsの `import-ui --local` を一時保存先で起動し、架空データで手入力の再読込、同月の確定CSVへの切替、再起動後の保存内容、重複拒否を確認した。PayPayの実CSVでも、端末保存、再起動後の再読込、同一CSVの重複保存拒否を本人が確認した。確定月の全明細と公式請求額の照合、未確定額の手入力から同月の確定CSVへの切替も本人が確認した。[検証と引き継ぎ](phase1.1-handoff.md)
+オフラインテスト26件を再実行し、全件合格。Windowsの `import-ui --local` を一時保存先で起動し、架空データで手入力の再読込、同月の確定CSVへの切替、再起動後の保存内容、重複拒否を確認した。PayPayの実CSVでも、端末保存、再起動後の再読込、同一CSVの重複保存拒否を本人が確認した。確定月の全明細と公式請求額の照合、未確定額の手入力から同月の確定CSVへの切替も本人が確認した。[検証と引き継ぎ](paypay-import-acceptance.md)
