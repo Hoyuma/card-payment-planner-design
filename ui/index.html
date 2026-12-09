@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>カード支払い予定</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+    <header><h1>カード支払い予定</h1><p id="mode"></p></header>
+    <div class="controls" aria-label="入力方法">
+        <button id="show-csv" type="button" aria-pressed="true">確定CSVを取り込む</button>
+        <button id="show-manual" type="button" aria-pressed="false">支払い予定額を入力</button>
+    </div>
+    <section aria-label="入力">
+        <form id="inputs" autocomplete="off">
+            <div id="csv-section">
+                <label for="file">PayPayカードの確定請求CSV</label>
+                <div id="drop">CSVをここにドロップ
+                    <input id="file" type="file" accept=".csv,text/csv">
+                    <span id="chosen"></span>
+                </div>
+                <label>文字コード <select id="encoding"><option value="auto">自動判定</option><option value="utf-8">UTF-8</option><option value="shift_jis">CP932 / Shift_JIS</option></select></label>
+                <div id="profile-section" hidden>
+                    <button type="button" id="inspect">列名と件数を確認</button>
+                    <p id="file-info"></p>
+                    <div id="mapping" class="grid"></div>
+                    <label><input id="verified" type="checkbox"> 公式の確定請求CSVと照合し、列と金額の意味を確認した</label>
+                    <label><input id="complete" type="checkbox"> 取込対象がこの請求単位の全明細だと確認した</label>
+                </div>
+            </div>
+            <div class="grid">
+                <label>請求単位の匿名別名 <input id="alias" placeholder="main" maxlength="24" required></label>
+                <label>支払月 <input id="month" type="month"></label>
+                <label>支払予定日 <input id="due" type="date"></label>
+                <label>アプリで確認した請求額（円） <input id="total" inputmode="text" maxlength="24"></label>
+                <label>アプリでの確認日時 <input id="observed" type="datetime-local"></label>
+                <label id="state-field" hidden>請求状態 <select id="state"><option value="unconfirmed">未確定</option><option value="confirmed">確定</option><option value="unknown">不明</option></select></label>
+            </div>
+            <label id="month-field"><input id="month-confirm" type="checkbox"> CSVに支払月がない場合、指定した月を公式アプリで確認した</label>
+            <label><input id="account-confirm" type="checkbox" required> 対象カードと請求単位を確認した</label>
+            <label>備考（任意、カード番号や認証情報を含めない） <input id="note" maxlength="200"></label>
+            <button id="preview-button" type="submit">プレビュー</button>
+        </form>
+        <p id="message" role="status" aria-live="polite"></p>
+        <div id="preview" hidden>
+            <h2>保存内容の確認</h2>
+            <div id="details"></div>
+            <div id="rows" class="table-wrap"></div>
+            <div class="controls"><button id="commit" type="button">保存する</button><button id="cancel" type="button">取消</button></div>
+        </div>
+    </section>
+    <section><h2>支払月と請求単位の現在額</h2><div id="current" class="table-wrap"></div></section>
+    <section><h2>取込・入力履歴</h2><div id="history" class="table-wrap"></div></section>
+</main>
+</body>
+</html>

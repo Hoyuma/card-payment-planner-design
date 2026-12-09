@@ -1,0 +1,232 @@
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { request } from 'node:http';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { decodeCsv, demoProfile, inspectCsv, prepareCsv, prepareManual, readProfile } from '../dist/csv-import.js';
+import { accountId, diskStore, hasDuplicate, memoryStore, selection } from '../dist/import-store.js';
+import { windowsStore } from '../dist/windows-store.js';
+import { startImportUi } from '../dist/import-ui.js';
+import { policy } from '../dist/policy.js';
+
+const csv = readFileSync(new URL('../fixtures/synthetic/phase1.1-paypay.csv', import.meta.url));
+const form = { alias: 'main', month: '2027-01', due: '', total: '', observed: '2025-12-10T11:00:00+09:00',
+    status: 'unconfirmed', note: '', confirmMonth: true, confirmAccount: true };
+const id = accountId('main');
+const load = (body = csv, values = {}, profile = demoProfile, encoding = 'utf-8') =>
+    prepareCsv(body, encoding, profile, { ...form, ...values }, id).entry;
+const manual = (values = {}) => prepareManual({ ...form, total: '10000', ...values }, id);
+function stamp(entry, timestamp) {
+    entry.snapshot.captured_at = timestamp;
+    return entry;
+}
+
+test('browser provider list excludes PayPay and collect points to the import UI', () => {
+    assert.deepEqual(Object.keys(policy), ['smbc', 'rakuten']);
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const result = spawnSync(process.execPath, [cli, 'collect', '--provider', 'paypay', '--account', 'main'], { encoding: 'utf8' });
+    assert.equal(result.status, 8);
+    assert.match(result.stderr, /PAYPAY_MANUAL_ONLY.*import-ui/);
+});
+
+test('valid CSV retains repeated purchases, monthly installment and signed refund', () => {
+    const entry = load();
+    assert.equal(entry.acquisition, 'manual_csv');
+    assert.equal(entry.total_origin, 'provider_csv');
+    assert.equal(entry.snapshot.rows.length, 4);
+    assert.equal(entry.snapshot.rows[0].merchant, entry.snapshot.rows[1].merchant);
+    assert.notEqual(entry.snapshot.rows[0].row_id, entry.snapshot.rows[1].row_id);
+    assert.equal(entry.snapshot.rows[2].original_amount_yen, 12000);
+    assert.equal(entry.snapshot.rows[2].payment_amount_yen, 4000);
+    assert.equal(entry.snapshot.rows[3].payment_amount_yen, -500);
+    assert.equal(entry.snapshot.reconciliation.row_payment_sum_yen, 9500);
+    assert.equal(entry.snapshot.reconciliation.result, 'matched');
+});
+
+test('UTF-8 BOM, CP932 and ambiguous non-BOM input are handled', () => {
+    assert.equal(decodeCsv(Buffer.concat([Buffer.from('efbbbf', 'hex'), csv])).encoding, 'utf-8');
+    const cp932 = Buffer.concat([Buffer.from('date,shop,yen\n2026-12-04,'), Buffer.from('93fa967b', 'hex'), Buffer.from(',500\n')]);
+    assert.equal(inspectCsv(cp932, 'auto').encoding, 'shift_jis');
+    const profile = readProfile({ headers: ['date', 'shop', 'yen'], columns: { date: 'date', merchant: 'shop', original: 'yen' }, complete: false });
+    const entry = load(cp932, {}, profile, 'auto');
+    assert.equal(entry.snapshot.rows[0].merchant, '日本');
+    assert.equal(entry.snapshot.rows[0].payment_amount_yen, null);
+    assert.equal(entry.snapshot.official_total_yen, null);
+    assert.throws(() => decodeCsv(Buffer.from('c2a5', 'hex')), /CSV_ENCODING_AMBIGUOUS/);
+});
+
+test('format changes, mandatory fields, oversized files and HTML are rejected', () => {
+    assert.throws(() => readProfile({ headers: ['date', 'shop'], columns: { date: 'date', merchant: 'shop' }, complete: false }), /INVALID_PROFILE/);
+    assert.throws(() => load(Buffer.from(csv.toString().replace('demo_merchant', 'different'))), /CSV_HEADERS_UNVERIFIED/);
+    assert.throws(() => load(Buffer.from('<html>\nunsafe,body')), /CSV_FORMAT/);
+    assert.throws(() => load(Buffer.from('unknown,invalid\nbad"quoted,field\n')), /CSV_FORMAT/);
+    assert.throws(() => load(Buffer.alloc(10000001)), /CSV_SIZE/);
+    assert.throws(() => load(Buffer.from(csv.toString().replace(/2026-12-04/g, '2026-02-30'))), /INVALID_SCHEMA/);
+});
+
+test('file month must agree with the form, and files lacking it require confirmation', () => {
+    assert.throws(() => load(csv, { month: '2027-02' }), /MONTH_MISMATCH/);
+    assert.throws(() => load(Buffer.from(csv.toString().replace('2027-01,2026-12-04', '2027-02,2026-12-04'))), /INCONSISTENT_CSV/);
+    assert.equal(load(csv, { month: '' }).snapshot.billing_month, '2027-01');
+    const profile = readProfile({ headers: ['date', 'shop', 'yen'], columns: { date: 'date', merchant: 'shop', payment: 'yen' }, complete: false });
+    const noMonth = Buffer.from('date,shop,yen\n2026-12-04,Demo,500\n');
+    assert.throws(() => load(noMonth, { confirmMonth: false }, profile), /MONTH_CONFIRMATION/);
+    assert.equal(load(noMonth, {}, profile).snapshot.billing_month, '2027-01');
+    assert.throws(() => load(csv, { confirmAccount: false }), /ACCOUNT_CONFIRMATION/);
+});
+
+test('missing payment values and manually supplied official total retain provenance', () => {
+    const profile = readProfile({ headers: ['date', 'shop', 'yen'], columns: { date: 'date', merchant: 'shop', original: 'yen' }, complete: true });
+    const entry = load(Buffer.from('date,shop,yen\n2026-12-04,Demo,500\n'), { total: '０', due: '2027-01-27' }, profile);
+    assert.equal(entry.snapshot.official_total_yen, 0);
+    assert.equal(entry.snapshot.total_source, 'manual');
+    assert.equal(entry.snapshot.reconciliation.result, 'not_comparable');
+    assert.equal(entry.total_origin, 'provider_display_user_transcribed');
+    assert.equal(entry.payment_date_origin, 'provider_display_user_transcribed');
+    assert.throws(() => load(csv, { total: '1' }), /CSV_SUPPLEMENT_CONFLICT/);
+});
+
+test('manual registration updates with observation time and retains entries and notes', () => {
+    const store = memoryStore();
+    const first = stamp(manual({ note: '架空の確認メモ' }), '2025-12-10T04:00:00.000Z');
+    const latest = stamp(manual({ total: '12,000', observed: '2025-12-10T14:00:00+09:00' }), '2025-12-10T06:00:00.000Z');
+    store.append(first);
+    store.append(latest);
+    assert.equal(store.read().length, 2);
+    assert.equal(store.read()[0].note, '架空の確認メモ');
+    assert.deepEqual(selection(store.read()).map(e => e.snapshot.official_total_yen), [12000]);
+    assert.equal(latest.snapshot.coverage.rows, 'not_available');
+    assert.equal(latest.snapshot.rows.length, 0);
+    assert.throws(() => manual({ observed: '' }), /OBSERVATION_REQUIRED/);
+    assert.equal(manual({ total: '' }).snapshot.official_total_yen, null);
+});
+
+test('confirmed CSV supersedes an earlier manual amount; older and unknown updates remain history', () => {
+    const store = memoryStore();
+    const previous = stamp(manual(), '2025-12-10T04:00:00.000Z');
+    const confirmed = stamp(load(csv, { observed: '2025-12-11T10:00:00+09:00' }), '2025-12-11T10:00:00.000Z');
+    const changed = Buffer.from(csv.toString().replaceAll('9500', '9600'));
+    const older = stamp(load(changed, { observed: '2025-12-09T11:00:00+09:00' }), '2025-12-12T10:00:00.000Z');
+    const unknown = stamp(load(Buffer.from(csv.toString().replaceAll('9500', '9700')), { observed: '' }), '2025-12-13T10:00:00.000Z');
+    const refreshed = stamp(load(Buffer.from(csv.toString().replaceAll('9500', '9800')), {
+        observed: '2025-12-14T11:00:00+09:00',
+    }), '2025-12-14T10:00:00.000Z');
+    for (const entry of [previous, confirmed, older, unknown]) store.append(entry);
+    assert.equal(store.read().length, 4);
+    assert.deepEqual(selection(store.read()).map(e => e.snapshot.official_total_yen), [9500]);
+    store.append(refreshed);
+    assert.deepEqual(selection(store.read()).map(e => e.snapshot.official_total_yen), [9800]);
+    assert.equal(refreshed.snapshot.reconciliation.difference_yen, 300);
+});
+
+test('duplicate CSV bytes are account/month scoped and no line-level dedupe runs', () => {
+    const first = load();
+    const store = memoryStore();
+    assert.equal(store.append(first), 'saved');
+    assert.equal(store.append(load()), 'duplicate');
+    const anotherMonth = load(Buffer.from(csv.toString().replaceAll('2027-01', '2027-02')), { month: '2027-02' });
+    assert.equal(store.append(anotherMonth), 'saved');
+    const otherAccount = prepareCsv(csv, 'utf-8', demoProfile, { ...form, alias: 'other' }, accountId('other')).entry;
+    assert.equal(hasDuplicate(store.read(), otherAccount), false);
+    assert.equal(store.append(otherAccount), 'saved');
+    assert.equal(selection(store.read()).length, 3);
+});
+
+test('disk append failure leaves previous encrypted records untouched and duplicate is atomic', () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'cpp-store-test-'));
+    try {
+        let fail = false;
+        const codec = { encode(input) { if (fail) throw Error('ENCODER_FAILURE'); return Buffer.from(input.toString('base64')); },
+            decode: input => Buffer.from(input.toString(), 'base64') };
+        const store = diskStore(workspace, codec);
+        store.append(load());
+        const before = readdirSync(workspace);
+        const original = readFileSync(join(workspace, before[0]));
+        assert.equal(store.append(load()), 'duplicate');
+        fail = true;
+        assert.throws(() => store.append(manual()), /ENCODER_FAILURE/);
+        assert.deepEqual(readdirSync(workspace), before);
+        assert.deepEqual(readFileSync(join(workspace, before[0])), original);
+        assert.equal(store.read().length, 1);
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test('Windows private store uses DPAPI, survives reopen, and rejects a corrupt sibling record', { skip: process.platform !== 'win32' }, () => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'cpp-dpapi-test-'));
+    const previousPath = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = sandbox;
+    try {
+        const store = windowsStore();
+        const entry = manual({ note: 'plaintext-marker-only-for-test' });
+        store.append(entry);
+        const directory = join(sandbox, 'CardPaymentPlanner-Phase1.1');
+        const names = readdirSync(directory);
+        assert.equal(names.length, 1);
+        assert.equal(readFileSync(join(directory, names[0])).includes(Buffer.from(entry.note)), false);
+        assert.deepEqual(windowsStore().read(), [entry]);
+        writeFileSync(join(directory, 'a'.repeat(64) + '.record'), 'not-ciphertext');
+        assert.throws(() => store.read(), /LOCAL_PROTECTION_UNAVAILABLE/);
+    } finally {
+        if (previousPath === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = previousPath;
+        rmSync(sandbox, { recursive: true, force: true });
+    }
+});
+
+test('local UI validates request identity, preview, cancellation, commit replay and duplicate', async () => {
+    const store = memoryStore();
+    const ui = await startImportUi(store, 'demo');
+    const token = new URL(ui.url).hash.slice(1);
+    const headers = { Origin: ui.origin, 'X-CPP-Session': token };
+    const url = path => ui.origin + '/api/' + path;
+    const json = { ...headers, 'Content-Type': 'application/json' };
+    const post = (path, suppliedHeaders, body = '') => fetch(url(path), { method: 'POST', headers: suppliedHeaders, body });
+    const csvHeaders = { ...headers, 'Content-Type': 'application/octet-stream',
+        'X-CPP-Form': encodeURIComponent(JSON.stringify({ form, encoding: 'utf-8' })) };
+    try {
+        const index = await fetch(ui.origin);
+        assert.equal(index.status, 200);
+        assert.match(index.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+        assert.equal(index.headers.get('cache-control'), 'no-store');
+        assert.match(await index.text(), /type="file"/);
+        assert.equal((await fetch(url('state'))).status, 404);
+        const wrongHost = await new Promise((resolve, reject) => {
+            const probe = request(url('state'), { method: 'POST', headers: { ...headers, Host: 'example.invalid', 'Content-Length': '0' } },
+                response => { response.resume(); resolve(response.statusCode); });
+            probe.on('error', reject);
+            probe.end();
+        });
+        assert.equal(wrongHost, 403);
+        assert.equal((await post('state', { ...headers, Origin: 'https://example.invalid' })).status, 403);
+        assert.equal((await post('state', { Origin: ui.origin })).status, 403);
+        assert.equal((await post('manual', json, JSON.stringify({ form: { ...form, alias: '../secret' } }))).status, 400);
+        const first = await (await post('csv', csvHeaders, csv)).json();
+        assert.equal(first.record.count, 4);
+        assert.equal(Object.hasOwn(first.record, 'fingerprint'), false);
+        assert.equal(store.read().length, 0);
+        assert.equal((await post('cancel', headers)).status, 200);
+        const commit = token => post('commit', json, JSON.stringify({ token }));
+        assert.equal((await commit(first.token)).status, 409);
+        const second = await (await post('csv', csvHeaders, csv)).json();
+        const responses = await Promise.all([commit(second.token), commit(second.token)]);
+        assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+        assert.equal(store.read().length, 1);
+        const duplicate = await (await post('csv', csvHeaders, csv)).json();
+        assert.equal(duplicate.token, null);
+        assert.equal(duplicate.duplicate, true);
+        assert.equal((await post('inspect', csvHeaders, Buffer.from('<html>'))).status, 400);
+        const state = await (await post('state', headers)).json();
+        assert.equal(state.selected[0].amount, 9500);
+        assert.equal(state.history.length, 1);
+        assert.equal(JSON.stringify(state).includes(store.read()[0].fingerprint), false);
+    } finally {
+        ui.close();
+    }
+});

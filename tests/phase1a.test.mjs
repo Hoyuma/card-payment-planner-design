@@ -5,14 +5,14 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { providers, collectionExitCode } from '../dist/policy.js';
+import { providers, browserProviders, collectionExitCode } from '../dist/policy.js';
 import { loadFixture, loadFixtures, parseSyntheticCsv, summarize } from '../dist/fixtures.js';
 import { reconcile, validateSnapshot } from '../dist/snapshot.js';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
-for (const provider of providers) {
+for (const provider of browserProviders) {
     test(provider + ' collection is blocked with exit 3', () => {
         const result = invoke('collect', '--provider', provider, '--account', 'demo-canary');
         assert.equal(result.status, 3);

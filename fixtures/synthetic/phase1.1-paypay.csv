@@ -1,0 +1,5 @@
+﻿demo_month,demo_date,demo_merchant,demo_purchase_yen,demo_payment_yen,demo_kind,demo_total_yen,demo_due
+2027-01,2026-12-04,架空ストアA,3000,3000,purchase,9500,2027-01-27
+2027-01,2026-12-04,架空ストアA,3000,3000,purchase,9500,2027-01-27
+2027-01,2026-11-20,架空ストアB,12000,4000,installment,9500,2027-01-27
+2027-01,,架空返金,,-500,refund,9500,2027-01-27
