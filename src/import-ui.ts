@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { demoProfile, inspectCsv, maxCsvBytes, prepareCsv, prepareManual, readProfile,
     type Entry, type Form } from './csv-import.js';
-import { accountId, hasDuplicate, selection, type Store } from './import-store.js';
+import { accountId, hasDuplicate, previewSelection, selection, type Store } from './import-store.js';
 import { summarize } from './fixtures.js';
 
 type Mode = 'demo' | 'memory' | 'protected';
@@ -133,8 +133,9 @@ export async function startImportUi(store: Store, mode: Mode) {
                     const duplicate = hasDuplicate(history, entry);
                     const token = duplicate ? null : randomBytes(24).toString('hex');
                     if (token) pending = { token, entry, expires: Date.now() + 10 * 60 * 1000 };
-                    const selected = selection([...history, entry]).some(item => item.snapshot.snapshot_id === entry.snapshot.snapshot_id);
-                    return send(200, { token, duplicate, selected, record: clean(entry), headers: parsed?.headers,
+                    const selectionReason = duplicate ? 'duplicate' : previewSelection(history, entry);
+                    return send(200, { token, duplicate, selected: selectionReason === 'selected', selectionReason,
+                        record: clean(entry), headers: parsed?.headers,
                         encoding: parsed?.encoding, rows: entry.snapshot.rows.slice(0, 30) });
                 }
                 case '/api/cancel':

@@ -17,29 +17,44 @@ export function accountId(alias: string): string {
         '8' + hash.slice(17, 20), hash.slice(20, 32)].join('-');
 }
 
-export function selection(history: readonly Entry[]) {
+function currentAmountReason(entry: Entry, previous: Entry | undefined) {
+    if (entry.snapshot.official_total_yen === null) return 'missing_total';
+    if (entry.snapshot.coverage.scope !== 'billing_account' || entry.acquisition === 'prediction') return 'ineligible';
+    if (!previous) return 'selected';
+    const observed = entry.observed_at ? Date.parse(entry.observed_at) : -Infinity;
+    const last = previous.observed_at ? Date.parse(previous.observed_at) : -Infinity;
+    const priority = priorities(entry);
+    const oldPriority = priorities(previous);
+    if (observed > last && priority >= oldPriority
+        || observed === last && Number.isFinite(observed) && priority > oldPriority) return 'selected';
+    if (!Number.isFinite(observed)) return 'unknown_observation';
+    if (observed < last) return 'older_observation';
+    if (priority < oldPriority) return 'lower_priority';
+    if (observed === last) return 'same_observation';
+    return 'ineligible';
+}
+
+function evaluateSelection(history: readonly Entry[], candidate?: Entry) {
     const totals = new Map<string, Entry>();
+    let reason: ReturnType<typeof currentAmountReason> | 'superseded' = 'ineligible';
     const ordered = [...history].sort((a, b) => a.snapshot.captured_at.localeCompare(b.snapshot.captured_at)
         || a.snapshot.snapshot_id.localeCompare(b.snapshot.snapshot_id));
     for (const entry of ordered) {
-        if (entry.snapshot.official_total_yen === null || entry.snapshot.coverage.scope !== 'billing_account'
-            || entry.acquisition === 'prediction') continue;
         const key = accountKey(entry);
-        const previous = totals.get(key);
-        if (!previous) {
-            totals.set(key, entry);
-            continue;
-        }
-        const observed = entry.observed_at ? Date.parse(entry.observed_at) : -Infinity;
-        const last = previous.observed_at ? Date.parse(previous.observed_at) : -Infinity;
-        const priority = priorities(entry);
-        const oldPriority = priorities(previous);
-        if (observed > last && priority >= oldPriority
-            || observed === last && Number.isFinite(observed) && priority > oldPriority) {
-            totals.set(key, entry);
-        }
+        const decision = currentAmountReason(entry, totals.get(key));
+        if (entry === candidate) reason = decision;
+        if (decision === 'selected') totals.set(key, entry);
     }
-    return [...totals.values()];
+    if (candidate && reason === 'selected' && totals.get(accountKey(candidate)) !== candidate) reason = 'superseded';
+    return { totals, reason };
+}
+
+export function selection(history: readonly Entry[]) {
+    return [...evaluateSelection(history).totals.values()];
+}
+
+export function previewSelection(history: readonly Entry[], entry: Entry) {
+    return evaluateSelection([...history, entry], entry).reason;
 }
 
 export function hasDuplicate(entries: readonly Entry[], entry: Entry): boolean {

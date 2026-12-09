@@ -249,3 +249,54 @@ test('local UI validates request identity, preview, cancellation, commit replay 
         ui.close();
     }
 });
+
+test('PayPay preview explains current amount selection and rejects retrying a saved CSV with corrected inputs', async () => {
+    const ui = await startImportUi(memoryStore(), 'demo');
+    const headers = { Origin: ui.origin, 'X-CPP-Session': new URL(ui.url).hash.slice(1) };
+    const post = async (path, body, extra = {}) => {
+        const response = await fetch(ui.origin + '/api/' + path, { method: 'POST', headers: { ...headers, ...extra }, body });
+        const data = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(data));
+        return data;
+    };
+    const json = (path, body) => post(path, JSON.stringify(body), { 'Content-Type': 'application/json' });
+    const withoutTotal = Buffer.from(csv.toString().replaceAll(',9500,', ',,'));
+    const previewCsv = values => post('csv', withoutTotal, {
+        'Content-Type': 'application/octet-stream',
+        'X-CPP-Form': encodeURIComponent(JSON.stringify({ form: { ...form, ...values }, encoding: 'utf-8' })),
+    });
+    const previewManual = values => json('manual', { form: { ...form, total: '10000', ...values } });
+    const commit = async preview => assert.equal((await json('commit', { token: preview.token })).status, 'saved');
+    const later = '2025-12-11T11:00:00+09:00';
+    try {
+        const initial = await previewManual({});
+        assert.equal(initial.selectionReason, 'selected');
+        await commit(initial);
+        assert.equal((await previewCsv({ observed: later })).selectionReason, 'missing_total');
+        assert.equal((await previewCsv({ total: '9500', observed: '' })).selectionReason, 'unknown_observation');
+        assert.equal((await previewCsv({ total: '9500', observed: '2025-12-09T11:00:00+09:00' })).selectionReason, 'older_observation');
+        assert.equal((await previewManual({})).selectionReason, 'same_observation');
+        assert.equal((await previewCsv({ total: '9500' })).selectionReason, 'selected');
+
+        const typo = await previewCsv({ total: '5900', observed: later });
+        assert.equal(typo.selectionReason, 'selected');
+        assert.equal(typo.record.count, 4);
+        assert.equal(typo.rows[0].merchant, typo.rows[1].merchant);
+        assert.notEqual(typo.rows[0].row_id, typo.rows[1].row_id);
+        await commit(typo);
+        assert.equal((await previewManual({ observed: '2025-12-13T11:00:00+09:00', status: 'confirmed' })).selectionReason, 'lower_priority');
+        for (const corrected of [{ total: '9500', observed: later },
+            { total: '5900', observed: '2025-12-12T11:00:00+09:00' }]) {
+            const duplicate = await previewCsv(corrected);
+            assert.equal(duplicate.selectionReason, 'duplicate');
+            assert.equal(duplicate.token, null);
+            assert.equal(duplicate.selected, false);
+        }
+        const state = await post('state');
+        assert.deepEqual(state.selected.map(record => record.amount), [5900]);
+        assert.deepEqual(state.history.map(record => record.amount).sort((a, b) => a - b), [5900, 10000]);
+        assert.equal(state.selected[0].observed, later);
+    } finally {
+        ui.close();
+    }
+});
