@@ -27,6 +27,8 @@ npm.cmd run build
 
 `collect` は三井住友カードと楽天カードで規約確認待ちのため終了コード3。PayPayカードはブラウザ対象外で終了コード8と取込画面の案内を返す。CLIの `summary` は架空データ用。実際の取り込みと現在額・履歴の確認には画面を使う。
 
+手動で取得したCSVの行構造を確認するには `.\scripts\run.ps1 inspect-csv-structure 'C:\path\to\example.csv'` を使う。診断は端末内で実行し、セルの値やファイル名を出力せず、取込・保存も行わない。文字コードの指定方法や出力の見方は [会社別取得仕様](docs/provider-matrix.md#端末内での行構造の診断) を参照。
+
 ## PayPayカード取込画面
 
 起動時に表示された `http://127.0.0.1:…/#…` を、同じPCのブラウザで開く。URLは起動ごとのローカルセッション用。終了は起動したPowerShellで Ctrl+C。

@@ -82,15 +82,35 @@ export function decodeCsv(bytes: Uint8Array, encoding: unknown = 'auto') {
     return decoded[0]!;
 }
 
-function readCsv(bytes: Uint8Array, encoding: unknown) {
+function readCsvRecords(bytes: Uint8Array, encoding: unknown, allowMixedWidths = false) {
     const decoded = decodeCsv(bytes, encoding);
     if (/^\s*</u.test(decoded.text)) throw new Error('CSV_FORMAT');
-    let records: string[][];
     try {
-        records = parse(decoded.text, { max_record_size: 8192, to: 10002 }) as string[][];
+        const records = parse(decoded.text, { max_record_size: 8192, to: 10002, relax_column_count: allowMixedWidths }) as string[][];
+        return { records, encoding: decoded.encoding };
     } catch {
         throw new Error('CSV_FORMAT');
     }
+}
+
+export function inspectCsvStructure(bytes: Uint8Array, encoding: unknown) {
+    const decoded = readCsvRecords(bytes, encoding, true);
+    if (!decoded.records.length || decoded.records.length > 10001
+        || decoded.records.some(row => row.length > 100)) throw new Error('CSV_FORMAT');
+    return {
+        encoding: decoded.encoding,
+        records: decoded.records.map((row, index) => ({
+            record: index + 1,
+            columns: row.length,
+            firstField: !row[0]?.trim() ? 'blank'
+                : /^\d{4}(?:-\d{1,2}-|\/\d{1,2}\/)\d{1,2}$/u.test(row[0].trim()) ? 'date_like' : 'other',
+            populatedColumns: row.flatMap((field, column) => field.trim() ? [column + 1] : []),
+        })),
+    };
+}
+
+function readCsv(bytes: Uint8Array, encoding: unknown) {
+    const { records, encoding: used } = readCsvRecords(bytes, encoding);
     const headers = records.shift();
     if (!headers || headers.length < 2 || headers.length > 100 || headers.some(header => !header.trim())
         || new Set(headers).size !== headers.length || records.length > 10000) throw new Error('CSV_FORMAT');
@@ -98,7 +118,7 @@ function readCsv(bytes: Uint8Array, encoding: unknown) {
     if (['取引日', '出金金額(円)', '入金金額(円)', '取引内容', '取引先'].every(label => labels.includes(label))) {
         throw new Error('PAYPAY_TRANSACTION_HISTORY');
     }
-    return { headers, records, encoding: decoded.encoding };
+    return { headers, records, encoding: used };
 }
 
 export function inspectCsv(bytes: Uint8Array, encoding: unknown) {
