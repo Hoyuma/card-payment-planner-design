@@ -1,0 +1,5 @@
+transaction_date,merchant,kind,original_amount_yen,payment_amount_yen,amount_kind,installment_total,installment_current
+2026-12-04,"架空,ストアA",purchase,3000,3000,payment_due,,
+2026-11-20,"架空ストアB
+支店",installment,12000,4000,payment_due,3,1
+,,refund,,-500,payment_due,,

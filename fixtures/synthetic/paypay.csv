@@ -1,0 +1,2 @@
+transaction_date,merchant,kind,original_amount_yen,payment_amount_yen,amount_kind,installment_total,installment_current
+,架空ストアC,revolving,9000,,purchase_only,,

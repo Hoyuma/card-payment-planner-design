@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env*
+*.har
+*.trace.zip
+storageState*
+.auth/
+playwright-report/
+test-results/
+private/
+downloads/
+*.log
+*.csv
+!fixtures/synthetic/*.csv

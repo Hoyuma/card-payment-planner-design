@@ -1,0 +1,391 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Statement snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_id",
+    "run_id",
+    "provider",
+    "billing_account_id",
+    "billing_month",
+    "payment_date",
+    "billing_status",
+    "currency",
+    "captured_at",
+    "source",
+    "total_source",
+    "official_total_yen",
+    "coverage",
+    "rows",
+    "reconciliation",
+    "warnings",
+    "adapter_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "snapshot_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "provider": {
+      "enum": [
+        "smbc",
+        "rakuten",
+        "paypay"
+      ]
+    },
+    "billing_account_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "billing_month": {
+      "type": "string",
+      "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "payment_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "billing_status": {
+      "enum": [
+        "confirmed",
+        "unconfirmed",
+        "unknown"
+      ]
+    },
+    "currency": {
+      "const": "JPY"
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "enum": [
+        "official_csv",
+        "web_dom",
+        "manual"
+      ]
+    },
+    "total_source": {
+      "anyOf": [
+        {
+          "enum": [
+            "official_csv",
+            "web_dom",
+            "manual"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "official_total_yen": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "scope",
+        "expected_rows",
+        "captured_rows",
+        "pages_seen",
+        "terminal_verified"
+      ],
+      "properties": {
+        "rows": {
+          "enum": [
+            "complete",
+            "partial",
+            "not_available"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "billing_account",
+            "card_subset",
+            "unknown"
+          ]
+        },
+        "expected_rows": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captured_rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "pages_seen": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "terminal_verified": {
+          "type": "boolean"
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "row_id",
+          "card_id",
+          "provider_row_id",
+          "source",
+          "transaction_date",
+          "merchant",
+          "kind",
+          "original_amount_yen",
+          "payment_amount_yen",
+          "amount_kind",
+          "installment_total",
+          "installment_current"
+        ],
+        "properties": {
+          "row_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_row_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "enum": [
+              "official_csv",
+              "web_dom",
+              "manual"
+            ]
+          },
+          "transaction_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "purchase",
+              "installment",
+              "revolving",
+              "fee",
+              "refund",
+              "adjustment",
+              "other",
+              "unknown"
+            ]
+          },
+          "original_amount_yen": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_amount_yen": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_kind": {
+            "enum": [
+              "payment_due",
+              "purchase_only",
+              "unknown"
+            ]
+          },
+          "installment_total": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "installment_current": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "maxItems": 10000
+    },
+    "reconciliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comparable",
+        "row_payment_sum_yen",
+        "difference_yen",
+        "result",
+        "reason_codes"
+      ],
+      "properties": {
+        "comparable": {
+          "type": "boolean"
+        },
+        "row_payment_sum_yen": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference_yen": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "enum": [
+            "matched",
+            "mismatch",
+            "not_comparable"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "ROWS_UNVERIFIED",
+              "UNKNOWN_PAYMENT",
+              "TOTAL_MISSING",
+              "NEGATIVE_TOTAL",
+              "TOTAL_MISMATCH",
+              "EMPTY_ROWS_UNVERIFIED"
+            ]
+          },
+          "maxItems": 6
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "ROWS_UNVERIFIED",
+          "UNKNOWN_PAYMENT",
+          "TOTAL_MISSING",
+          "NEGATIVE_TOTAL",
+          "TOTAL_MISMATCH",
+          "EMPTY_ROWS_UNVERIFIED"
+        ]
+      },
+      "maxItems": 6
+    },
+    "adapter_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    }
+  }
+}

@@ -1,0 +1,66 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { collectionExitCode, policy, providers, type Provider } from './policy.js';
+import { loadFixtures, summarize } from './fixtures.js';
+import { writeDemo } from './demo-output.js';
+
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+
+function run([command, ...args]: string[]): number {
+    if (command === 'collect') {
+        const [providerFlag, provider, accountFlag, account] = args;
+        if (args.length !== 4 || providerFlag !== '--provider' || accountFlag !== '--account'
+            || !providers.includes(provider as Provider) || !account || !/^[a-zA-Z0-9_-]{1,40}$/.test(account)) return 2;
+        const state = policy[provider as Provider].web_dom;
+        console.error(state === 'APPROVED' ? 'ADAPTER_UNVERIFIED'
+            : 'COLLECTION_BLOCKED: POLICY_' + state + '。公式の手動エクスポート可否を確認してください。');
+        return collectionExitCode(state);
+    }
+    if (command === 'import' || command === 'import-manual') {
+        console.error('REAL_IMPORT_UNVERIFIED');
+        return 8;
+    }
+    if (command === 'summary' && args.length === 0) {
+        print({ synthetic: true, months: summarize(loadFixtures()) });
+        return 0;
+    }
+    if (args.length !== 0) return 2;
+    switch (command) {
+        case 'doctor': {
+            const target = process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'CardPaymentPlanner');
+            print({ os: process.platform, node: process.version, supported_node: process.versions.node.startsWith('24.'),
+                intended_data_root: '%LOCALAPPDATA%/CardPaymentPlanner', data_root_exists: target ? existsSync(target) : null,
+                real_storage: 'disabled', playwright: 'deferred', policy });
+            return process.versions.node.startsWith('24.') ? 0 : 8;
+        }
+        case 'test-fixtures': {
+            const testPath = fileURLToPath(new URL('../tests/phase1a.test.mjs', import.meta.url));
+            return spawnSync(process.execPath, ['--test', testPath], { stdio: 'inherit' }).status ?? 8;
+        }
+        case 'export-fixtures':
+            try {
+                print({ synthetic: true, directory: writeDemo() });
+                return 0;
+            } catch {
+                console.error('SYNTHETIC_EXPORT_FAILED');
+                return 7;
+            }
+        case 'report':
+            print({ phase: '1A', policy, providers: Object.fromEntries(providers.map(provider => [
+                provider, { live: 'NOT_TESTED', structure: 'UNVERIFIED' },
+            ])) });
+            return 0;
+        default:
+            console.error('Usage: doctor | test-fixtures | summary | export-fixtures | report | collect --provider ID --account ALIAS');
+            return 2;
+    }
+}
+
+try {
+    process.exitCode = run(process.argv.slice(2));
+} catch {
+    console.error('INVALID_OFFLINE_DATA');
+    process.exitCode = 2;
+}
