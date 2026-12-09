@@ -2,11 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { request } from 'node:http';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { decodeCsv, demoProfile, inspectCsv, prepareCsv, prepareManual, readProfile } from '../dist/csv-import.js';
 import { accountId, diskStore, hasDuplicate, memoryStore, selection } from '../dist/import-store.js';
@@ -15,6 +17,10 @@ import { startImportUi } from '../dist/import-ui.js';
 import { policy } from '../dist/policy.js';
 
 const csv = readFileSync(new URL('../fixtures/synthetic/phase1.1-paypay.csv', import.meta.url));
+const paypayBill = Buffer.from(
+    '利用日/キャンセル日,利用店名・商品名,利用者,決済方法,支払区分,利用金額,手数料,支払総額,当月支払金額,翌月以降繰越金額,調整額,当月お支払日\n'
+    + '2026/12/04,架空店舗,架空利用者,カード,分割,9000,300,9300,3100,6200,0,2027/1/27\n',
+);
 const form = { alias: 'main', month: '2027-01', due: '', total: '', observed: '2025-12-10T11:00:00+09:00',
     status: 'unconfirmed', note: '', confirmMonth: true, confirmAccount: true };
 const id = accountId('main');
@@ -76,16 +82,14 @@ test('PayPay transaction history is rejected during inspection and import', () =
 });
 
 test('observed PayPay card header suggests columns and uses the payment date for the month', () => {
-    const header = '利用日/キャンセル日,利用店名・商品名,利用者,決済方法,支払区分,利用金額,手数料,支払総額,当月支払金額,翌月以降繰越金額,調整額,当月お支払日';
-    const bill = Buffer.from(header + '\n2026/12/04,架空店舗,架空利用者,カード,分割,9000,300,9300,3100,6200,0,2027/1/27\n');
-    const inspection = inspectCsv(bill, 'utf-8');
+    const inspection = inspectCsv(paypayBill, 'utf-8');
     const profile = readProfile({ headers: inspection.headers, columns: inspection.suggestedColumns, complete: false });
-    const entry = load(bill, { month: '', confirmMonth: false }, profile);
+    const entry = load(paypayBill, { month: '', confirmMonth: false }, profile);
     assert.equal(entry.snapshot.billing_month, '2027-01');
     assert.equal(entry.snapshot.rows[0].payment_amount_yen, 3100);
     assert.equal(entry.snapshot.rows[0].original_amount_yen, 9000);
     assert.equal(entry.snapshot.official_total_yen, null);
-    assert.throws(() => load(bill, { month: '2027-02' }, profile), /MONTH_MISMATCH/);
+    assert.throws(() => load(paypayBill, { month: '2027-02' }, profile), /MONTH_MISMATCH/);
 });
 
 test('file month must agree with the form, and files lacking it require confirmation', () => {
@@ -195,6 +199,88 @@ test('Windows private store uses DPAPI, survives reopen, and rejects a corrupt s
     } finally {
         if (previousPath === undefined) delete process.env.LOCALAPPDATA;
         else process.env.LOCALAPPDATA = previousPath;
+        rmSync(sandbox, { recursive: true, force: true });
+    }
+});
+
+async function withProtectedImportUi(localAppData, run) {
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const child = spawn(process.execPath, [cli, 'import-ui', '--local'], {
+        env: { ...process.env, LOCALAPPDATA: localAppData },
+        stdio: ['ignore', 'pipe', 'inherit'],
+        windowsHide: true,
+    });
+    const stopped = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    try {
+        const [line] = await Promise.race([
+            once(lines, 'line', { signal: AbortSignal.timeout(15000) }),
+            stopped.then(([code]) => { throw new Error('Local import UI stopped before startup: ' + code); }),
+        ]);
+        const url = new URL(line);
+        await run(async (path, body, extraHeaders) => {
+            const response = await fetch(url.origin + '/api/' + path, {
+                method: 'POST',
+                headers: { Origin: url.origin, 'X-CPP-Session': url.hash.slice(1), ...extraHeaders },
+                body,
+                signal: AbortSignal.timeout(15000),
+            });
+            const data = await response.json();
+            assert.equal(response.status, 200, JSON.stringify(data));
+            return data;
+        });
+    } finally {
+        lines.close();
+        child.kill();
+        await stopped;
+    }
+}
+
+test('Windows PayPay manual acquisition survives CLI restarts and rejects the same confirmed CSV', { skip: process.platform !== 'win32' }, async () => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'cpp-manual-acquisition-test-'));
+    const json = { 'Content-Type': 'application/json' };
+    const csvHeaders = { 'Content-Type': 'application/octet-stream', 'X-CPP-Encoding': 'utf-8' };
+    let csvRequestHeaders;
+    const commit = async (post, preview) => {
+        assert.ok(preview.token);
+        assert.equal((await post('commit', JSON.stringify({ token: preview.token }), json)).status, 'saved');
+    };
+    try {
+        await withProtectedImportUi(sandbox, async post => {
+            const preview = await post('manual', JSON.stringify({ form: { ...form, total: '3000' } }), json);
+            assert.equal(preview.selectionReason, 'selected');
+            await commit(post, preview);
+        });
+
+        await withProtectedImportUi(sandbox, async post => {
+            const before = await post('state');
+            assert.equal(before.mode, 'protected');
+            assert.deepEqual(before.selected.map(record => [record.amount, record.state]), [[3000, 'unconfirmed']]);
+            assert.equal(before.history.length, 1);
+
+            const inspection = await post('inspect', paypayBill, csvHeaders);
+            const profile = { headers: inspection.headers, columns: inspection.suggestedColumns, complete: true };
+            const csvForm = { ...form, month: '', total: '3100', observed: '2025-12-11T11:00:00+09:00' };
+            csvRequestHeaders = { ...csvHeaders,
+                'X-CPP-Form': encodeURIComponent(JSON.stringify({ form: csvForm, profile, encoding: 'utf-8' })) };
+            const preview = await post('csv', paypayBill, csvRequestHeaders);
+            assert.equal(preview.selectionReason, 'selected');
+            assert.equal(preview.record.month, form.month);
+            assert.equal(preview.record.due, '2027-01-27');
+            assert.equal(preview.record.reconciliation.result, 'matched');
+            await commit(post, preview);
+        });
+
+        await withProtectedImportUi(sandbox, async post => {
+            const before = await post('state');
+            assert.deepEqual(before.selected.map(record => [record.amount, record.state]), [[3100, 'confirmed']]);
+            assert.deepEqual(before.history.map(record => record.acquisition).sort(), ['manual_amount', 'manual_csv']);
+            const duplicate = await post('csv', paypayBill, csvRequestHeaders);
+            assert.equal(duplicate.selectionReason, 'duplicate');
+            assert.equal(duplicate.token, null);
+            assert.deepEqual(await post('state'), before);
+        });
+    } finally {
         rmSync(sandbox, { recursive: true, force: true });
     }
 });
