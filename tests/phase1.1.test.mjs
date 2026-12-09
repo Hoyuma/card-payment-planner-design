@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { decodeCsv, demoProfile, inspectCsv, inspectCsvStructure, prepareCsv, prepareManual, readProfile } from '../dist/csv-import.js';
+import { decodeCsv, demoProfile, inspectCsv, inspectCsvStructure, prepareCsv, prepareManual, prepareProviderCsv, readProfile } from '../dist/csv-import.js';
 import { accountId, diskStore, hasDuplicate, memoryStore, selection } from '../dist/import-store.js';
 import { windowsStore } from '../dist/windows-store.js';
 import { startImportUi } from '../dist/import-ui.js';
@@ -81,15 +81,19 @@ test('PayPay transaction history is rejected during inspection and import', () =
     assert.throws(() => load(history), /PAYPAY_TRANSACTION_HISTORY/);
 });
 
-test('synthetic SMBC CSV reproduces mixed widths and undated amount rows', () => {
+function smbcBill() {
     // 93fa967b encodes 日本 in Windows-31J.
-    const mixed = Buffer.concat([
+    return Buffer.concat([
         Buffer.from('example-addressee,example-account,example-card\r\n2026/11/01,'),
         Buffer.from('93fa967b', 'hex'),
         Buffer.from(',1200,0,0,1200,\r\n,'),
-        Buffer.from('838a837b', 'hex'), // リボ
+        Buffer.from('81a6838a837b95a582a282a88e7895a582a28a7a816995d98dcf8be0816a8142', 'hex'), // ※リボ払いお支払い額（弁済金）。
         Buffer.from(',,,,300,balance-note\r\n,example-note,,,,,\r\n2026/11/02,example-shop,800,0,0,800,\r\n,,,,,2300,\r\n'),
     ]);
+}
+
+test('synthetic SMBC CSV uses the dated payments and the labelled revolving amount to reconcile the footer', () => {
+    const mixed = smbcBill();
     assert.equal(decodeCsv(mixed, 'auto').encoding, 'shift_jis');
     assert.throws(() => inspectCsv(mixed, 'auto'), /CSV_FORMAT/);
     const structure = inspectCsvStructure(mixed, 'auto');
@@ -99,34 +103,48 @@ test('synthetic SMBC CSV reproduces mixed widths and undated amount rows', () =>
     ]);
     assert.deepEqual(structure.records[2].populatedColumns, [2, 6, 7]);
     assert.deepEqual(structure.records.at(-1).populatedColumns, [6]);
+    const snapshot = prepareProviderCsv(mixed, 'auto', 'smbc', form, accountId(form.alias, 'smbc'), true).entry.snapshot;
+    assert.equal(snapshot.provider, 'smbc');
+    assert.equal(snapshot.official_total_yen, 2300);
+    assert.deepEqual(snapshot.rows.map(row => row.payment_amount_yen), [1200, 300, 800]);
+    assert.equal(snapshot.rows[1].kind, 'revolving');
+    assert.equal(snapshot.reconciliation.result, 'matched');
+    assert.throws(() => prepareProviderCsv(mixed, 'auto', 'smbc', { ...form, total: '2000' }, id, true), /CSV_SUPPLEMENT_CONFLICT/);
+    const tooWide = Buffer.concat([mixed.subarray(0, -2), Buffer.from(',extra\r\n')]);
+    assert.throws(() => prepareProviderCsv(tooWide, 'auto', 'smbc', form, id, true), /CSV_PROVIDER_FORMAT/);
 });
 
-test('synthetic Rakuten CSV passes structure checks with continuation and missing payment cells', () => {
+function rakutenBill(orphan = false) {
     const headers = ['利用日', '利用店名・商品名', '利用者', '支払方法', '利用金額', '手数料/利息',
         '支払総額', '支払月', '支払金額欄', '当月請求額', '繰越残高欄', '請求欄'];
     const body = [
         headers,
-        ['2026/11/01', '架空店舗', '架空利用者', '一括', '1000', '0', '1000', '2026/12', '1000', '1000', '0', ''],
+        ['2026/11/01', '架空店舗', '架空利用者', '一括', '1000', '0', '1000', '12月', '1000', '1000', '0', ''],
         ['', '架空店舗の続き', '', '', '', '', '', '', '', '', '', ''],
         ['2026/11/02', '架空リボ利用', '架空利用者', 'リボ払い', '5000', '', '', '2026/12', '', '', '', ''],
         ['2026/11/03', '架空の0円請求', '架空利用者', '一括', '100', '0', '100', '2026/12', '100', '0', '0', ''],
     ];
-    const bytes = Buffer.from('\uFEFF' + body.map(row => row.join(',')).join('\r\n') + '\r\n');
-    assert.deepEqual(inspectCsv(bytes, 'auto'), { headers, count: 4, encoding: 'utf-8', suggestedColumns: null });
+    if (orphan) body.splice(1, 1);
+    return Buffer.from('\uFEFF' + body.map(row => row.join(',')).join('\r\n') + '\r\n');
+}
+
+test('synthetic Rakuten CSV joins continuation rows while preserving missing payments and zero', () => {
+    const bytes = rakutenBill();
+    assert.throws(() => inspectCsv(bytes, 'auto'), /CSV_PROVIDER_MISMATCH/);
     assert.deepEqual(inspectCsvStructure(bytes, 'auto').records.slice(2).map(row => row.populatedColumns),
         [[2], [1, 2, 3, 4, 5, 8], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]);
 
-    // Baseline for the existing generic row mapping. This path constructs a PayPay entry.
-    const profile = readProfile({
-        headers,
-        columns: { date: '利用日', merchant: '利用店名・商品名', original: '利用金額', payment: '当月請求額' },
-        complete: true,
-    });
-    const snapshot = load(bytes, { total: '1000' }, profile).snapshot;
-    assert.deepEqual(snapshot.rows.map(row => row.payment_amount_yen), [1000, null, null, 0]);
-    assert.equal(snapshot.rows[1].transaction_date, null);
-    assert.equal(snapshot.rows[2].amount_kind, 'purchase_only');
+    const rakutenId = accountId(form.alias, 'rakuten');
+    const entry = prepareProviderCsv(bytes, 'auto', 'rakuten', { ...form, total: '1000' }, rakutenId, true).entry;
+    const { snapshot } = entry;
+    assert.equal(snapshot.provider, 'rakuten');
+    assert.equal(snapshot.rows[0].merchant, '架空店舗 架空店舗の続き');
+    assert.equal(entry.total_origin, 'provider_display_user_transcribed');
+    assert.deepEqual(snapshot.rows.map(row => row.payment_amount_yen), [1000, null, 0]);
+    assert.equal(snapshot.rows[1].amount_kind, 'purchase_only');
     assert.equal(snapshot.reconciliation.result, 'not_comparable');
+    assert.throws(() => prepareProviderCsv(rakutenBill(true), 'auto', 'rakuten', form, rakutenId, true), /CSV_PROVIDER_FORMAT/);
+    assert.throws(() => prepareProviderCsv(bytes, 'auto', 'rakuten', { ...form, confirmMonth: false }, rakutenId, true), /MONTH_CONFIRMATION/);
 });
 
 test('CSV structure CLI reports only shape and suppresses cell values and paths on errors', () => {
@@ -351,6 +369,50 @@ test('Windows PayPay manual acquisition survives CLI restarts and rejects the sa
             const duplicate = await post('csv', paypayBill, csvRequestHeaders);
             assert.equal(duplicate.selectionReason, 'duplicate');
             assert.equal(duplicate.token, null);
+            assert.deepEqual(await post('state'), before);
+        });
+    } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+    }
+});
+
+test('Windows SMBC and Rakuten take separate current amounts and reject duplicates after reopening', { skip: process.platform !== 'win32' }, async () => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'cpp-provider-acceptance-'));
+    const json = { 'Content-Type': 'application/json' };
+    const cases = [
+        { provider: 'smbc', bytes: smbcBill(), amount: 2300, input: '', reconciliation: 'matched' },
+        { provider: 'rakuten', bytes: rakutenBill(), amount: 1000, input: '1000', reconciliation: 'not_comparable' },
+    ];
+    const preview = (post, testCase) => post('csv', testCase.bytes, {
+        'Content-Type': 'application/octet-stream',
+        'X-CPP-Form': encodeURIComponent(JSON.stringify({ provider: testCase.provider, complete: true,
+            encoding: 'auto', form: { ...form, total: testCase.input } })),
+    });
+    try {
+        await withProtectedImportUi(sandbox, async post => {
+            for (const testCase of cases) {
+                const inspection = await post('inspect', testCase.bytes, {
+                    'Content-Type': 'application/octet-stream', 'X-CPP-Provider': testCase.provider,
+                });
+                assert.deepEqual(inspection, { count: 3, encoding: testCase.provider === 'smbc' ? 'shift_jis' : 'utf-8' });
+                const candidate = await preview(post, testCase);
+                assert.equal(candidate.record.provider, testCase.provider);
+                assert.equal(candidate.record.reconciliation.result, testCase.reconciliation);
+                assert.equal(JSON.stringify(candidate).includes('example-addressee'), false);
+                assert.ok(candidate.token);
+                assert.equal((await post('commit', JSON.stringify({ token: candidate.token }), json)).status, 'saved');
+            }
+        });
+        await withProtectedImportUi(sandbox, async post => {
+            const before = await post('state');
+            assert.deepEqual(before.selected.map(r => [r.provider, r.amount]).sort(), [['rakuten', 1000], ['smbc', 2300]]);
+            assert.equal(before.history.length, 2);
+            assert.equal(before.summaries[0].subtotal_yen, 3300);
+            for (const testCase of cases) {
+                const duplicate = await preview(post, testCase);
+                assert.equal(duplicate.selectionReason, 'duplicate');
+                assert.equal(duplicate.token, null);
+            }
             assert.deepEqual(await post('state'), before);
         });
     } finally {

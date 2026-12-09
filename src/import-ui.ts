@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { demoProfile, inspectCsv, maxCsvBytes, prepareCsv, prepareManual, readProfile,
+import { demoProfile, inspectCsv, inspectProviderCsv, maxCsvBytes, prepareCsv, prepareManual, prepareProviderCsv, readProfile,
     type Entry, type Form } from './csv-import.js';
 import { accountId, hasDuplicate, previewSelection, selection, type Store } from './import-store.js';
 import { summarize } from './fixtures.js';
@@ -12,7 +12,8 @@ type Mode = 'demo' | 'memory' | 'protected';
 const asset = (name: string) => readFileSync(new URL('../ui/' + name, import.meta.url));
 const codes = new Set([
     'CSV_SIZE', 'CSV_ENCODING', 'CSV_ENCODING_AMBIGUOUS', 'CSV_FORMAT', 'INVALID_PROFILE',
-    'CSV_HEADERS_UNVERIFIED', 'PAYPAY_TRANSACTION_HISTORY', 'CSV_SUPPLEMENT_CONFLICT', 'INCONSISTENT_CSV', 'MONTH_CONFIRMATION',
+    'CSV_HEADERS_UNVERIFIED', 'CSV_PROVIDER_FORMAT', 'CSV_PROVIDER_MISMATCH', 'PAYPAY_TRANSACTION_HISTORY',
+    'CSV_SUPPLEMENT_CONFLICT', 'INCONSISTENT_CSV', 'MONTH_CONFIRMATION',
     'MONTH_MISMATCH', 'ACCOUNT_CONFIRMATION', 'INVALID_MONTH', 'INVALID_DATE', 'INVALID_YEN',
     'INVALID_OBSERVATION', 'OBSERVATION_REQUIRED', 'INVALID_NOTE', 'INVALID_STATUS', 'INVALID_INPUT',
     'EMPTY_DETAIL', 'INVALID_SCHEMA', 'INVALID_STATEMENT', 'YEN_OVERFLOW', 'PREVIEW_REQUIRED', 'SENSITIVE_COLUMN', 'DEMO_CSV_ONLY',
@@ -24,7 +25,7 @@ function clean(entry: Entry) {
         ? snapshot.rows.reduce((sum, row) => sum + BigInt(row.payment_amount_yen!), 0n).toString()
         : null;
     return {
-        id: snapshot.snapshot_id, month: snapshot.billing_month, alias: entry.alias, amount: snapshot.official_total_yen,
+        id: snapshot.snapshot_id, provider: snapshot.provider, month: snapshot.billing_month, alias: entry.alias, amount: snapshot.official_total_yen,
         due: snapshot.payment_date, state: snapshot.billing_status, acquisition: entry.acquisition,
         paymentDateOrigin: entry.payment_date_origin, totalOrigin: entry.total_origin, observed: entry.observed_at,
         saved: snapshot.captured_at, notes: entry.note, coverage: snapshot.coverage.rows,
@@ -47,6 +48,12 @@ function body(req: IncomingMessage, max: number): Promise<Buffer> {
         req.on('end', () => resolve(Buffer.concat(chunks)));
         req.on('error', reject);
     });
+}
+
+function csvProvider(value: unknown, mode: Mode) {
+    if (value === undefined || value === 'paypay') return 'paypay';
+    if (mode !== 'demo' && (value === 'smbc' || value === 'rakuten')) return value;
+    throw new Error('INVALID_INPUT');
 }
 
 export async function startImportUi(store: Store, mode: Mode) {
@@ -101,7 +108,10 @@ export async function startImportUi(store: Store, mode: Mode) {
                     pending = undefined;
                     revision++;
                     if (req.headers['content-type'] !== 'application/octet-stream') return send(415, { error: 'INVALID_INPUT' });
-                    return send(200, inspectCsv(await body(req, maxCsvBytes), req.headers['x-cpp-encoding'] ?? 'auto'));
+                    const provider = csvProvider(req.headers['x-cpp-provider'], mode);
+                    const bytes = await body(req, maxCsvBytes);
+                    const encoding = req.headers['x-cpp-encoding'] ?? 'auto';
+                    return send(200, provider === 'paypay' ? inspectCsv(bytes, encoding) : inspectProviderCsv(bytes, encoding, provider));
                 }
                 case '/api/manual':
                 case '/api/csv': {
@@ -114,13 +124,19 @@ export async function startImportUi(store: Store, mode: Mode) {
                     if (revision !== requestRevision) throw new Error('PREVIEW_REQUIRED');
                     const metadata = csv ? req.headers['x-cpp-form'] : bytes.toString('utf8');
                     if (typeof metadata !== 'string' || metadata.length > 24000) throw new Error('INVALID_INPUT');
-                    const { form, profile, encoding } = JSON.parse(csv ? decodeURIComponent(metadata) : metadata) as
-                        { form: Form; profile: unknown; encoding: unknown };
-                    const id = typeof form?.alias === 'string' ? accountId(form.alias) : '';
-                    let parsed: ReturnType<typeof prepareCsv> | null = null;
+                    const { form, profile, encoding, provider: requestedProvider, complete } = JSON.parse(csv ? decodeURIComponent(metadata) : metadata) as
+                        { form: Form; profile: unknown; encoding: unknown; provider: unknown; complete: unknown };
+                    const provider = csvProvider(csv ? requestedProvider : undefined, mode);
+                    const id = typeof form?.alias === 'string' ? accountId(form.alias, provider) : '';
+                    let parsed: { entry: Entry; encoding: string; headers?: string[] } | null = null;
                     if (csv) {
                         try {
-                            parsed = prepareCsv(bytes, encoding, mode === 'demo' ? demoProfile : readProfile(profile), form, id);
+                            if (provider === 'paypay') {
+                                parsed = prepareCsv(bytes, encoding, mode === 'demo' ? demoProfile : readProfile(profile), form, id);
+                            } else {
+                                if (typeof complete !== 'boolean') throw new Error('INVALID_INPUT');
+                                parsed = prepareProviderCsv(bytes, encoding, provider, form, id, complete);
+                            }
                         } catch (error) {
                             if (mode === 'demo' && error instanceof Error && error.message === 'CSV_HEADERS_UNVERIFIED') {
                                 throw new Error('DEMO_CSV_ONLY');
