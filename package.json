@@ -9,7 +9,7 @@
   "packageManager": "npm@11.19.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test tests/phase1a.test.mjs"
+    "test": "npm run build && node --test tests/phase1a.test.mjs tests/phase1.1.test.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",

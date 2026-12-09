@@ -1,6 +1,6 @@
 # クレジットカード支払い予定管理基盤
 
-添付の「クレジットカード支払い予定管理基盤 — 開発設計書」v1.0（2026-12-09 JST）を初期仕様とする。現在は Phase 1A のオフライン実装。サンプルの金額、日付、列名はすべて架空。
+「クレジットカード支払い予定管理基盤 — 開発設計書」v1.1を採用。Phase 1Aに、PayPayカードのスマホ確定CSV取り込みと支払い予定額の手入力を追加した。公式CSVの列・文字コードは実ファイルでの受け入れ待ち。サンプルの金額、日付、列名はすべて架空。
 
 ## Windows で再現
 
@@ -14,12 +14,25 @@ npm.cmd run build
 .\scripts\run.ps1 summary
 .\scripts\run.ps1 export-fixtures
 .\scripts\run.ps1 report
+.\scripts\run.ps1 import-ui
 ```
 
 `summary` は同じ会社・請求単位・支払月の最新公式値を1回だけ集計する。例では 6,500 円の部分小計と PayPay の未取得が表示される。個別カードの金額には請求単位の対応確認が必要。
 
 `export-fixtures` は Windows の一時ディレクトリに独立した架空データの出力先を作成して表示する。JSON 3件と、UTF-8 BOM付きの請求・明細・小計CSVを生成する。このコマンドの入力は同梱 fixture に固定している。
 
-`collect --provider smbc --account main` は終了コード 3 で停止する。楽天カードとPayPayカードも同じ。実データ取込の `import` と `import-manual` は終了コード 8。 `summary` の実データ用月指定は後続の Phase 1 で扱う。
+`collect` は三井住友カードと楽天カードで規約確認待ちのため終了コード3。PayPayカードはブラウザ対象外で終了コード8と取込画面の案内を返す。CLIの `summary` は架空データ用。実際の取り込みと現在額・履歴の確認には画面を使う。
 
-[Phase 1 検証報告](docs/phase1-report.md) · [規約台帳](docs/provider-policy.md) · [会社別マトリクスと手動調査票](docs/provider-matrix.md)
+## PayPayカード取込画面
+
+起動時に表示された `http://127.0.0.1:…/#…` を、同じPCのブラウザで開く。URLは起動ごとのローカルセッション用。終了は起動したPowerShellで Ctrl+C。
+
+1. 引数なしの `import-ui` で、`fixtures/synthetic/phase1.1-paypay.csv` を選択またはドロップする。
+2. 請求単位の匿名別名に `main` と入力し、対象を確認する。CSV内の支払月が自動判定される。プレビューで2027年1月、4件、9,500円、照合一致を確認して保存する。このモードはサーバー終了で履歴が消える。
+3. 「支払い予定額を入力」で別の月とアプリでの確認日時、予定額、確定状態を入力。日付や金額が未表示なら空欄にできる。プレビュー後に保存し、明細未取得と表示されることを確認する。
+
+実CSVの初回照合には `import-ui --memory` を使う。公式アプリと照合しながら明細の列を割り当てる。観測日時には原本の内容を確認した時点を入力すると、古いCSVの再取込で現在額が逆行するのを避けられる。更新の詳しい条件は開発設計を参照。ブラウザの日時入力にはPCのローカル時刻を使う。
+
+`import-ui --local` は `%LOCALAPPDATA%\CardPaymentPlanner-Phase1.1` にユーザー限定ACLで暗号化保存する。PowerShell 7が必要。ユーザー限定の保護を確認できない場合は起動を停止する。公式CSV原本は選択した場所に残る。
+
+[開発設計とデータモデル](docs/design-v1.1.md) · [Phase 1.1 検証と引き継ぎ](docs/phase1.1-handoff.md) · [Phase 1 検証報告](docs/phase1-report.md) · [規約台帳](docs/provider-policy.md) · [会社別確認票](docs/provider-matrix.md)
