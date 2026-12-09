@@ -2,8 +2,8 @@
 
 | 会社 | 自動取得 | Web認証 | 確定CSV | 未確定CSV | 未確定合計・支払日・明細全行 | 複数カード | 判定 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 三井住友カード | PENDING | UNVERIFIED | 確認済みの1形式に対応。[公式案内](https://www.smbc-card.com/mem/oshiharai/pop/mail.jsp) | UNVERIFIED | UNVERIFIED | UNVERIFIED | [取込画面の本人確認待ち](#本人による取込画面の確認) |
-| 楽天カード | PENDING | UNVERIFIED | 確認済みの1形式に対応。[公式案内](https://www.rakuten-card.co.jp/e-navi/p/rc/e-navi/statement/popup2.html) | 確定分が案内対象 | UNVERIFIED | UNVERIFIED | [取込画面の本人確認待ち](#本人による取込画面の確認) |
+| 三井住友カード | PENDING | UNVERIFIED | 確認済みの1形式に対応。[公式案内](https://www.smbc-card.com/mem/oshiharai/pop/mail.jsp) | UNVERIFIED | UNVERIFIED | UNVERIFIED | [取込画面の本人確認済み](#本人による取込画面の確認) |
+| 楽天カード | PENDING | UNVERIFIED | 確認済みの1形式に対応。[公式案内](https://www.rakuten-card.co.jp/e-navi/p/rc/e-navi/statement/popup2.html) | 確定分が案内対象 | UNVERIFIED | UNVERIFIED | [取込画面の本人確認済み](#本人による取込画面の確認) |
 | PayPayカード | 対象外 | 対象契約はPC会員メニュー不可 | スマホ公式CSVの1形式で本人がプレビュー、端末保存、再起動後の再読込、重複保存拒否を確認済み。全明細と公式合計の照合も本人確認済み | 対象外 | 合計・日付を手入力。同月の確定CSVへの切替は本人確認済み。未確定全行は対象外 | UNVERIFIED | 限定検証（実CSV取込・照合・再読込・重複拒否・切替） |
 
 三井住友カード・楽天カードの認証後明細のパスやセレクタは UNVERIFIED。両社の実CSV各1ファイルで確認した文字コードと行構成は下記を参照。PayPayの実CSV確認範囲は [PayPay取込の受け入れ手順](paypay-import-acceptance.md) を参照。
@@ -51,6 +51,8 @@
 Windows上で両社の記録を同じ匿名別名・同じ支払月で保存し、再起動後に会社ごとの現在額と履歴を読み出せること、同じCSVの再保存が拒否されることを確認した。
 
 ### 本人による取込画面の確認
+
+2026-12-10 JST、確認済みの確定月について、三井住友・楽天ともに以下のプレビュー項目を本人が確認した。
 
 ビルド後に `.\scripts\run.ps1 import-ui --memory` を起動する。会社を選択し、同じ確定月のCSVをプレビューする。匿名別名を入力して対象を確認し、支払月・支払日・確認日時は会員画面に沿って入力する。楽天は公式請求額も転記する。全明細を含むと判断できる場合は全明細の確認欄にチェックする。
 
