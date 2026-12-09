@@ -11,8 +11,8 @@ const priorities = (entry: Entry) => {
     return entry.snapshot.billing_status === 'unconfirmed' ? 1 : 0;
 };
 
-export function accountId(alias: string): string {
-    const hash = createHash('sha256').update('paypay/billing-account/' + alias.trim().toLowerCase()).digest('hex');
+export function accountId(alias: string, provider: Entry['snapshot']['provider'] = 'paypay'): string {
+    const hash = createHash('sha256').update(provider + '/billing-account/' + alias.trim().toLowerCase()).digest('hex');
     return [hash.slice(0, 8), hash.slice(8, 12), '5' + hash.slice(13, 16),
         '8' + hash.slice(17, 20), hash.slice(20, 32)].join('-');
 }

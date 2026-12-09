@@ -12,12 +12,15 @@
     <header><h1>カード支払い予定</h1><p id="mode"></p></header>
     <div class="controls" aria-label="入力方法">
         <button id="show-csv" type="button" aria-pressed="true">確定CSVを取り込む</button>
-        <button id="show-manual" type="button" aria-pressed="false">支払い予定額を入力</button>
+        <button id="show-manual" type="button" aria-pressed="false">PayPayの支払い予定額を入力</button>
     </div>
     <section aria-label="入力">
         <form id="inputs" autocomplete="off">
             <div id="csv-section">
-                <label for="file">PayPayカードの確定請求CSV</label>
+                <label id="provider-field" hidden>カード会社 <select id="provider">
+                    <option value="paypay">PayPayカード</option><option value="smbc">三井住友カード</option><option value="rakuten">楽天カード</option>
+                </select></label>
+                <label for="file">確定請求CSV</label>
                 <div id="drop">CSVをここにドロップ
                     <input id="file" type="file" accept=".csv,text/csv">
                     <span id="chosen"></span>
@@ -35,11 +38,11 @@
                 <label>請求単位の匿名別名 <input id="alias" placeholder="main" maxlength="24" required></label>
                 <label>支払月 <input id="month" type="month"></label>
                 <label>支払予定日 <input id="due" type="date"></label>
-                <label>アプリで確認した請求額（円） <input id="total" inputmode="text" maxlength="24"></label>
-                <label>アプリでの確認日時 <input id="observed" type="datetime-local"></label>
+                <label>公式画面で確認した請求額（円） <input id="total" inputmode="text" maxlength="24"></label>
+                <label>公式画面での確認日時 <input id="observed" type="datetime-local"></label>
                 <label id="state-field" hidden>請求状態 <select id="state"><option value="unconfirmed">未確定</option><option value="confirmed">確定</option><option value="unknown">不明</option></select></label>
             </div>
-            <label id="month-field"><input id="month-confirm" type="checkbox"> CSVに支払月がない場合、指定した月を公式アプリで確認した</label>
+            <label id="month-field"><input id="month-confirm" type="checkbox"> 指定した支払月を公式画面で確認した</label>
             <label><input id="account-confirm" type="checkbox" required> 対象カードと請求単位を確認した</label>
             <label>備考（任意、カード番号や認証情報を含めない） <input id="note" maxlength="200"></label>
             <button id="preview-button" type="submit">プレビュー</button>

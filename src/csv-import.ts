@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
 import { reconcile, safeYen, validateSnapshot, type Snapshot, type StatementRow } from './snapshot.js';
+import type { BrowserProvider } from './policy.js';
 
 export const maxCsvBytes = 10_000_000;
 export type Acquisition = 'browser' | 'automatic_csv' | 'manual_csv' | 'manual_amount' | 'prediction';
@@ -123,6 +124,7 @@ function readCsv(bytes: Uint8Array, encoding: unknown) {
 
 export function inspectCsv(bytes: Uint8Array, encoding: unknown) {
     const { headers, records, encoding: used } = readCsv(bytes, encoding);
+    if (isRakutenHeader(headers)) throw new Error('CSV_PROVIDER_MISMATCH');
     return { headers, count: records.length, encoding: used,
         suggestedColumns: isPaypayCardHeader(headers) ? paypayCardColumns : null };
 }
@@ -165,7 +167,7 @@ export interface Form {
     confirmAccount: boolean;
 }
 
-function base(form: Form, accountId: string, acquisition: 'manual_csv' | 'manual_amount') {
+function base(form: Form, accountId: string, acquisition: 'manual_csv' | 'manual_amount', provider: Snapshot['provider'] = 'paypay') {
     const alias = string(form.alias);
     if (!/^[A-Za-z][A-Za-z_-]{0,23}$/.test(alias) || form.confirmAccount !== true) throw new Error('ACCOUNT_CONFIRMATION');
     const observed = string(form.observed) || null;
@@ -186,7 +188,7 @@ function base(form: Form, accountId: string, acquisition: 'manual_csv' | 'manual
     return {
         alias: alias.toLowerCase(), acquisition, observed_at: observed, note,
         snapshot: {
-            schema_version: 1, snapshot_id: randomUUID(), run_id: randomUUID(), provider: 'paypay',
+            schema_version: 1, snapshot_id: randomUUID(), run_id: randomUUID(), provider,
             billing_account_id: accountId, billing_status: status, currency: 'JPY',
             captured_at: new Date().toISOString(), adapter_version: '0.2.0',
         } satisfies Partial<Snapshot>,
@@ -217,8 +219,125 @@ export function prepareManual(form: Form, accountId: string): Entry {
     };
 }
 
+function csvRow(transactionDate: string, merchant: string, original: number | null, payment: number | null,
+    kind: StatementRow['kind'] = 'unknown'): StatementRow {
+    if (/(?:\d[ -]?){12,}/u.test(merchant.normalize('NFKC'))) throw new Error('SENSITIVE_COLUMN');
+    if (original === null && payment === null && !transactionDate && !merchant) throw new Error('EMPTY_DETAIL');
+    return {
+        row_id: randomUUID(), card_id: null, provider_row_id: null, source: 'official_csv',
+        transaction_date: date(transactionDate), merchant: merchant || null, kind,
+        original_amount_yen: original, payment_amount_yen: payment,
+        amount_kind: payment !== null ? 'payment_due' : original !== null ? 'purchase_only' : 'unknown',
+        installment_total: null, installment_current: null,
+    };
+}
+
+function csvEntry(bytes: Uint8Array, entry: ReturnType<typeof base>, form: Form, rows: StatementRow[], complete: boolean,
+    csvMonth: string | null, csvTotal: number | null, csvDue: string | null): Entry {
+    const selected = string(form.month);
+    if (!csvMonth && (form.confirmMonth !== true || !selected)) throw new Error('MONTH_CONFIRMATION');
+    if (csvMonth && selected && csvMonth !== month(selected)) throw new Error('MONTH_MISMATCH');
+    const inputTotal = amount(string(form.total));
+    const inputDue = date(string(form.due));
+    if ((csvTotal !== null && inputTotal !== null && csvTotal !== inputTotal)
+        || (csvDue && inputDue && csvDue !== inputDue)) throw new Error('CSV_SUPPLEMENT_CONFLICT');
+    const total = csvTotal ?? inputTotal;
+    return {
+        ...entry, fingerprint: createHash('sha256').update(bytes).digest('hex'),
+        total_origin: csvTotal !== null ? 'provider_csv' : inputTotal !== null ? 'provider_display_user_transcribed' : null,
+        payment_date_origin: csvDue ? 'provider_csv' : inputDue ? 'provider_display_user_transcribed' : null,
+        snapshot: finish({
+            ...entry.snapshot, billing_month: csvMonth ?? month(selected), payment_date: csvDue ?? inputDue,
+            source: 'official_csv', total_source: csvTotal !== null ? 'official_csv' : inputTotal !== null ? 'manual' : null,
+            official_total_yen: total, rows, coverage: {
+                rows: complete ? 'complete' : 'partial', scope: 'billing_account', expected_rows: complete ? rows.length : null,
+                captured_rows: rows.length, pages_seen: 1, terminal_verified: complete,
+            },
+        }),
+    };
+}
+
+const smbcRevolvingLabel = /^\p{P}*リボ払いお支払い額\(弁済金\)\p{P}*$/u;
+const rakutenRequiredHeaders = [
+    [0, '利用日'], [1, '利用店名・商品名'], [2, '利用者'], [3, '支払方法'], [4, '利用金額'],
+    [5, '手数料/利息'], [6, '支払総額'], [7, '支払月'], [9, '当月請求額'],
+] as const;
+const isRakutenHeader = (header: string[]) => header.length === 12
+    && rakutenRequiredHeaders.every(([index, label]) => header[index]?.trim().normalize('NFKC') === label);
+
+function readProviderCsv(bytes: Uint8Array, encoding: unknown, provider: BrowserProvider) {
+    const { records, encoding: used } = readCsvRecords(bytes, encoding, provider === 'smbc');
+    const header = records.shift();
+    const width = provider === 'smbc' ? 7 : 12;
+    if (!header || records.length < 1 || records.length > 10000 || records.some(record => record.length !== width)) {
+        throw new Error('CSV_PROVIDER_FORMAT');
+    }
+    const rows = records.map(record => record.map(cell => cell.trim()));
+
+    if (provider === 'smbc') {
+        const footer = rows.pop()!;
+        if (header.length !== 3 || header.some(cell => !cell.trim())
+            || rows.length === 0 || footer.some((cell, index) => index === 5 ? !cell : !!cell)) {
+            throw new Error('CSV_PROVIDER_FORMAT');
+        }
+        let hasDetail = false;
+        const details: StatementRow[] = [];
+        for (const row of rows) {
+            if (row[0]) {
+                if (!row[1] || !row[5]) throw new Error('CSV_PROVIDER_FORMAT');
+                hasDetail = true;
+                // Column 6 is the verified payment amount. The roles of columns 3–5 are not needed.
+                details.push(csvRow(row[0], row[1], null, amount(row[5]!)));
+            } else if (smbcRevolvingLabel.test(row[1]!.normalize('NFKC').replace(/\s+/gu, ''))) {
+                if (!row[5] || row.slice(2, 5).some(Boolean)) throw new Error('CSV_PROVIDER_FORMAT');
+                details.push(csvRow('', 'リボ払いお支払い額（弁済金）', null, amount(row[5]), 'revolving'));
+            } else if (row.some((cell, index) => index !== 1 && !!cell)) {
+                throw new Error('CSV_PROVIDER_FORMAT');
+            }
+        }
+        if (!hasDetail) throw new Error('CSV_PROVIDER_FORMAT');
+        return { rows: details, total: amount(footer[5]!), encoding: used };
+    }
+
+    if (!isRakutenHeader(header)) {
+        throw new Error('CSV_PROVIDER_FORMAT');
+    }
+    const details: StatementRow[] = [];
+    let parent: StatementRow | undefined;
+    for (const row of rows) {
+        if (row[0] && row[1]) {
+            const original = /^[-ー―−－]+$/u.test(row[4]!) ? null : amount(row[4]!);
+            parent = csvRow(row[0], row[1], original, amount(row[9]!),
+                row[3] === 'リボ払い' ? 'revolving' : 'unknown');
+            details.push(parent);
+        } else if (parent && row[1] && row.every((cell, index) => index === 1 || !cell)) {
+            const merchant = parent.merchant + ' ' + row[1];
+            if (/(?:\d[ -]?){12,}/u.test(merchant.normalize('NFKC'))) throw new Error('SENSITIVE_COLUMN');
+            parent.merchant = merchant;
+            parent = undefined;
+        } else {
+            throw new Error('CSV_PROVIDER_FORMAT');
+        }
+    }
+    return { rows: details, total: null, encoding: used };
+}
+
+export function inspectProviderCsv(bytes: Uint8Array, encoding: unknown, provider: BrowserProvider) {
+    const data = readProviderCsv(bytes, encoding, provider);
+    return { count: data.rows.length, encoding: data.encoding };
+}
+
+export function prepareProviderCsv(bytes: Uint8Array, encoding: unknown, provider: BrowserProvider, form: Form,
+    accountId: string, complete: boolean) {
+    const data = readProviderCsv(bytes, encoding, provider);
+    const entry = csvEntry(bytes, base(form, accountId, 'manual_csv', provider), form, data.rows,
+        complete, null, data.total, null);
+    return { entry, encoding: data.encoding };
+}
+
 export function prepareCsv(bytes: Uint8Array, encoding: unknown, profile: Profile, form: Form, accountId: string) {
     const data = readCsv(bytes, encoding);
+    if (isRakutenHeader(data.headers)) throw new Error('CSV_PROVIDER_MISMATCH');
     if (data.headers.length !== profile.headers.length
         || profile.headers.some((label, index) => label !== data.headers[index])) throw new Error('CSV_HEADERS_UNVERIFIED');
     const entry = base(form, accountId, 'manual_csv');
@@ -228,48 +347,10 @@ export function prepareCsv(bytes: Uint8Array, encoding: unknown, profile: Profil
     const cardFormat = isPaypayCardHeader(data.headers) && profile.columns.due === paypayCardColumns.due;
     const csvMonth = same(data.records.map(row => pick(row, 'month')).filter(Boolean).map(month))
         ?? (cardFormat && csvDue ? csvDue.slice(0, 7) : null);
-    const selected = string(form.month);
-    if ((!csvMonth && form.confirmMonth !== true) || (!csvMonth && !selected)) throw new Error('MONTH_CONFIRMATION');
-    if (csvMonth && selected && csvMonth !== month(selected)) throw new Error('MONTH_MISMATCH');
-
     const csvTotal = same(data.records.map(row => pick(row, 'total')).filter(Boolean).map(amount));
-    const inputTotal = amount(string(form.total));
-    const inputDue = date(string(form.due));
-    if ((csvTotal !== null && inputTotal !== null && csvTotal !== inputTotal)
-        || (csvDue && inputDue && csvDue !== inputDue)) throw new Error('CSV_SUPPLEMENT_CONFLICT');
-    const rows = data.records.map((record): StatementRow => {
-        const original = amount(pick(record, 'original'));
-        const payment = amount(pick(record, 'payment'));
-        const kind = pick(record, 'kind');
-        const merchant = pick(record, 'merchant');
-        if (/(?:\d[ -]?){12,}/u.test(merchant.normalize('NFKC'))) throw new Error('SENSITIVE_COLUMN');
-        if (original === null && payment === null && !pick(record, 'date') && !pick(record, 'merchant')) {
-            throw new Error('EMPTY_DETAIL');
-        }
-        return {
-            row_id: randomUUID(), card_id: null, provider_row_id: null, source: 'official_csv',
-            transaction_date: date(pick(record, 'date')), merchant: merchant || null,
-            kind: profile.canonicalKinds ? (kind || 'unknown') as StatementRow['kind'] : 'unknown',
-            original_amount_yen: original, payment_amount_yen: payment,
-            amount_kind: payment !== null ? 'payment_due' : original !== null ? 'purchase_only' : 'unknown',
-            installment_total: null, installment_current: null,
-        };
-    });
-    const total = csvTotal ?? inputTotal;
-    const complete = profile.complete && rows.length > 0;
-    const snapshot = finish({
-        ...entry.snapshot, billing_month: csvMonth ?? month(selected), payment_date: csvDue ?? inputDue,
-        source: 'official_csv', total_source: csvTotal !== null ? 'official_csv' : inputTotal !== null ? 'manual' : null,
-        official_total_yen: total, rows, coverage: {
-            rows: complete ? 'complete' : 'partial', scope: 'billing_account', expected_rows: complete ? rows.length : null,
-            captured_rows: rows.length, pages_seen: 1, terminal_verified: complete,
-        },
-    });
-    const result: Entry = {
-        ...entry, snapshot,
-        total_origin: csvTotal !== null ? 'provider_csv' : inputTotal !== null ? 'provider_display_user_transcribed' : null,
-        payment_date_origin: csvDue ? 'provider_csv' : inputDue ? 'provider_display_user_transcribed' : null,
-        fingerprint: createHash('sha256').update(bytes).digest('hex'),
-    };
+    const rows = data.records.map(record => csvRow(pick(record, 'date'), pick(record, 'merchant'),
+        amount(pick(record, 'original')), amount(pick(record, 'payment')),
+        profile.canonicalKinds ? (pick(record, 'kind') || 'unknown') as StatementRow['kind'] : 'unknown'));
+    const result = csvEntry(bytes, entry, form, rows, profile.complete && rows.length > 0, csvMonth, csvTotal, csvDue);
     return { entry: result, encoding: data.encoding, headers: data.headers };
 }

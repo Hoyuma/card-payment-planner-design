@@ -8,11 +8,12 @@ const formElement = get('inputs');
 let operation = 'csv';
 let mode;
 let selectedFile;
-let verifiedHeaders;
+let inspected;
 let pendingToken;
 let busy = false;
 
 const stateNames = { confirmed: '確定', unconfirmed: '未確定', unknown: '不明' };
+const providerNames = { smbc: '三井住友カード', rakuten: '楽天カード', paypay: 'PayPayカード' };
 const sourceNames = { manual_csv: '公式CSV手動取込', manual_amount: '予定額手入力' };
 const totalNames = { provider_csv: 'CSVの請求額', provider_display_user_transcribed: 'アプリ表示の転記' };
 const errors = {
@@ -20,6 +21,8 @@ const errors = {
     CSV_ENCODING: 'この文字コードでCSVを読み取れません。',
     CSV_ENCODING_AMBIGUOUS: '文字コードをUTF-8またはCP932から指定してください。',
     CSV_FORMAT: 'CSVの構造または行数を確認してください。',
+    CSV_PROVIDER_FORMAT: '選択したカード会社の確認済み形式と一致しません。カード会社と確定請求CSVを確認してください。',
+    CSV_PROVIDER_MISMATCH: '楽天カードの形式です。カード会社で楽天カードを選択してください。',
     INVALID_PROFILE: '利用日、店舗、利用額または当月支払額の列を確認してください。',
     CSV_HEADERS_UNVERIFIED: '検証した列名と一致しません。',
     CSV_INSPECTION_REQUIRED: '先に「列名と件数を確認」を押してください。',
@@ -52,6 +55,7 @@ async function api(path, payload, binary = false, form = undefined) {
     if (binary) {
         headers['Content-Type'] = 'application/octet-stream';
         headers['X-CPP-Encoding'] = get('encoding').value;
+        headers['X-CPP-Provider'] = get('provider').value;
         if (form) headers['X-CPP-Form'] = encodeURIComponent(JSON.stringify(form));
         body = payload;
     } else if (payload !== undefined) {
@@ -81,9 +85,9 @@ function table(container, columns, rows) {
     container.replaceChildren(node);
 }
 const yen = value => value === null ? '不明' : Number(value).toLocaleString('ja-JP') + ' 円';
-const bits = record => [record.month, record.alias, yen(record.amount), stateNames[record.state],
+const bits = record => [record.month, providerNames[record.provider], record.alias, yen(record.amount), stateNames[record.state],
     sourceNames[record.acquisition], record.observed ?? '不明'];
-const labels = ['支払月', '請求単位', '金額', '状態', '取得元', '確認日時'];
+const labels = ['支払月', 'カード会社', '請求単位', '金額', '状態', '取得元', '確認日時'];
 async function refresh() {
     const state = await api('state');
     mode = state.mode;
@@ -93,11 +97,12 @@ async function refresh() {
         protected: 'Windowsユーザーで暗号化してローカルに保存します。',
     }[mode];
     get('profile-section').hidden = mode === 'demo';
+    get('provider-field').hidden = mode === 'demo';
     table(get('current'), labels, state.selected.map(bits));
     for (const summary of state.summaries) {
         const line = document.createElement('p');
         line.textContent = summary.month + ' の既知小計 ' + yen(summary.subtotal_yen)
-            + ' / 未取得 ' + summary.missing_providers.map(provider => ({ smbc: '三井住友カード', rakuten: '楽天カード', paypay: 'PayPayカード' })[provider]).join('、');
+            + ' / 未取得 ' + summary.missing_providers.map(provider => providerNames[provider]).join('、');
         get('current').append(line);
     }
     const historyRows = [...state.history].sort((a, b) => b.saved.localeCompare(a.saved)).map(record =>
@@ -111,7 +116,7 @@ function clearPreview() {
     get('rows').replaceChildren();
 }
 function resetProfile() {
-    verifiedHeaders = null;
+    inspected = null;
     get('verified').checked = false;
     get('complete').checked = false;
     get('mapping').replaceChildren();
@@ -142,6 +147,11 @@ drop.addEventListener('drop', event => {
     choose(event.dataTransfer.files);
 });
 get('encoding').addEventListener('change', resetProfile);
+get('provider').addEventListener('change', () => {
+    resetProfile();
+    get('month-confirm').checked = false;
+    notice('');
+});
 function changeOperation(value) {
     operation = value;
     clearPreview();
@@ -174,9 +184,10 @@ get('inspect').addEventListener('click', () => void action(async () => {
     if (!selectedFile) throw new Error('CSV_SIZE');
     resetProfile();
     const data = await api('inspect', selectedFile, true);
-    verifiedHeaders = data.headers;
-    get('file-info').textContent = data.encoding + ' / ' + data.count + ' 件 / ' + data.headers.join('、');
-    for (const [key, title] of Object.entries(roleLabels)) {
+    inspected = data;
+    const columns = data.headers?.join('、') ?? providerNames[get('provider').value] + 'の確認済み形式';
+    get('file-info').textContent = data.encoding + ' / ' + data.count + ' 件 / ' + columns;
+    for (const [key, title] of data.headers ? Object.entries(roleLabels) : []) {
         const label = document.createElement('label');
         label.textContent = title;
         const select = document.createElement('select');
@@ -187,7 +198,7 @@ get('inspect').addEventListener('click', () => void action(async () => {
         label.append(select);
         get('mapping').append(label);
     }
-    notice('列を割り当て、公式アプリと照合してください。');
+    notice(data.headers ? '列を割り当て、公式画面と照合してください。' : '支払月・支払日・公式請求額を公式画面と照合してください。');
 }));
 formElement.addEventListener('submit', event => {
     event.preventDefault();
@@ -204,16 +215,19 @@ formElement.addEventListener('submit', event => {
             if (!selectedFile) throw new Error('CSV_SIZE');
             let profile;
             if (mode !== 'demo') {
-                if (!verifiedHeaders) throw new Error('CSV_INSPECTION_REQUIRED');
+                if (!inspected) throw new Error('CSV_INSPECTION_REQUIRED');
                 if (!get('verified').checked) throw new Error('CSV_COLUMN_CONFIRMATION_REQUIRED');
-                const columns = {};
-                for (const key of Object.keys(roleLabels)) {
-                    const value = get('map-' + key).value;
-                    if (value) columns[key] = value;
+                if (inspected.headers) {
+                    const columns = {};
+                    for (const key of Object.keys(roleLabels)) {
+                        const value = get('map-' + key).value;
+                        if (value) columns[key] = value;
+                    }
+                    profile = { headers: inspected.headers, columns, complete: get('complete').checked };
                 }
-                profile = { headers: verifiedHeaders, columns, complete: get('complete').checked };
             }
-            preview = await api('csv', selectedFile, true, { form, profile, encoding: get('encoding').value });
+            preview = await api('csv', selectedFile, true, { form, profile, encoding: get('encoding').value,
+                provider: get('provider').value, complete: get('complete').checked });
         } else {
             preview = await api('manual', { form });
         }
@@ -231,7 +245,7 @@ formElement.addEventListener('submit', event => {
             record.coverage === 'partial' ? '明細の完全性は未確認です。' : '',
             record.amount < 0 ? '負の請求表示です。' : '',
             record.notes || '',
-            preview.headers ? preview.encoding + ' / ' + preview.headers.join('、') : '',
+            preview.encoding ? [preview.encoding, preview.headers?.join('、')].filter(Boolean).join(' / ') : '',
         ]) {
             if (!line) continue;
             const paragraph = document.createElement('p');
@@ -252,7 +266,7 @@ formElement.addEventListener('submit', event => {
             duplicate: 'この請求単位・月には同じCSVを取り込み済みです。請求額や確認日時を変更しても再保存できません。',
         }[preview.selectionReason];
         notice(reason);
-        if (preview.headers && pendingToken) {
+        if (preview.encoding && pendingToken) {
             const warning = document.createElement('p');
             warning.textContent = '保存前に公式アプリと請求額・確認日時を照合してください。同じCSVの再取込で保存内容を訂正することはできません。修正する場合は取り消して入力し直してください。';
             detail.append(warning);
