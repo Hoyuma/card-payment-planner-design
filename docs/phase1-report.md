@@ -1,6 +1,6 @@
 # Phase 1 検証報告
 
-最新結果は [Phase 1.1 検証と引き継ぎ](phase1.1-handoff.md)。Phase 1Aの履歴を以下に保持。
+最新結果は [STATUS.md](../STATUS.md) と [Phase 1.1 検証と引き継ぎ](phase1.1-handoff.md)。PayPayカードの実CSVではプレビューまで確認済み。Phase 1Aの履歴を以下に保持。
 
 ## 2026-12-10 JST — Phase 1A
 

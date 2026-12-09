@@ -12,10 +12,10 @@ type Mode = 'demo' | 'memory' | 'protected';
 const asset = (name: string) => readFileSync(new URL('../ui/' + name, import.meta.url));
 const codes = new Set([
     'CSV_SIZE', 'CSV_ENCODING', 'CSV_ENCODING_AMBIGUOUS', 'CSV_FORMAT', 'INVALID_PROFILE',
-    'CSV_HEADERS_UNVERIFIED', 'CSV_SUPPLEMENT_CONFLICT', 'INCONSISTENT_CSV', 'MONTH_CONFIRMATION',
+    'CSV_HEADERS_UNVERIFIED', 'PAYPAY_TRANSACTION_HISTORY', 'CSV_SUPPLEMENT_CONFLICT', 'INCONSISTENT_CSV', 'MONTH_CONFIRMATION',
     'MONTH_MISMATCH', 'ACCOUNT_CONFIRMATION', 'INVALID_MONTH', 'INVALID_DATE', 'INVALID_YEN',
     'INVALID_OBSERVATION', 'OBSERVATION_REQUIRED', 'INVALID_NOTE', 'INVALID_STATUS', 'INVALID_INPUT',
-    'EMPTY_DETAIL', 'INVALID_SCHEMA', 'INVALID_STATEMENT', 'YEN_OVERFLOW', 'PREVIEW_REQUIRED', 'SENSITIVE_COLUMN',
+    'EMPTY_DETAIL', 'INVALID_SCHEMA', 'INVALID_STATEMENT', 'YEN_OVERFLOW', 'PREVIEW_REQUIRED', 'SENSITIVE_COLUMN', 'DEMO_CSV_ONLY',
 ]);
 
 function clean(entry: Entry) {
@@ -117,7 +117,17 @@ export async function startImportUi(store: Store, mode: Mode) {
                     const { form, profile, encoding } = JSON.parse(csv ? decodeURIComponent(metadata) : metadata) as
                         { form: Form; profile: unknown; encoding: unknown };
                     const id = typeof form?.alias === 'string' ? accountId(form.alias) : '';
-                    const parsed = csv ? prepareCsv(bytes, encoding, mode === 'demo' ? demoProfile : readProfile(profile), form, id) : null;
+                    let parsed: ReturnType<typeof prepareCsv> | null = null;
+                    if (csv) {
+                        try {
+                            parsed = prepareCsv(bytes, encoding, mode === 'demo' ? demoProfile : readProfile(profile), form, id);
+                        } catch (error) {
+                            if (mode === 'demo' && error instanceof Error && error.message === 'CSV_HEADERS_UNVERIFIED') {
+                                throw new Error('DEMO_CSV_ONLY');
+                            }
+                            throw error;
+                        }
+                    }
                     const entry = parsed?.entry ?? prepareManual(form, id);
                     const history = store.read();
                     const duplicate = hasDuplicate(history, entry);

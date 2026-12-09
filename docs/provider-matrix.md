@@ -4,9 +4,9 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 三井住友カード | PENDING | UNVERIFIED | [公式案内あり](https://www.smbc-card.com/mem/oshiharai/meisai_about.jsp) | UNVERIFIED | UNVERIFIED | UNVERIFIED | NOT_TESTED |
 | 楽天カード | PENDING | UNVERIFIED | [公式案内あり](https://www.rakuten-card.co.jp/e-navi/p/rc/e-navi/statement/popup2.html) | 確定分が案内対象 | UNVERIFIED | UNVERIFIED | NOT_TESTED |
-| PayPayカード | 対象外 | 対象契約はPC会員メニュー不可 | スマホ公式CSV。本人によるローカル受け入れ待ち | 対象外 | 合計・日付を手入力。未確定全行は対象外 | UNVERIFIED | NOT_TESTED（実CSV） |
+| PayPayカード | 対象外 | 対象契約はPC会員メニュー不可 | スマホ公式CSVの1形式で本人がプレビュー確認済み。全明細・公式合計・持続保存は確認待ち | 対象外 | 合計・日付を手入力。未確定全行は対象外 | UNVERIFIED | 限定検証（実CSVプレビュー） |
 
-三井住友カード・楽天カードの認証後明細のパスやセレクタと、各社の実CSVの列・文字コードは UNVERIFIED。PayPayの手動確認は [Phase 1.1の受け入れ手順](phase1.1-handoff.md) を参照。
+三井住友カード・楽天カードの認証後明細のパスやセレクタ、実CSVの列・文字コードは UNVERIFIED。PayPayは確認したカード請求CSVの12列とUTF-8のみ実ファイルのプレビューを確認した。詳細は [Phase 1.1の受け入れ手順](phase1.1-handoff.md) を参照。
 
 ## Phase 1B の本人確認用メモ
 
