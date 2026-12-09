@@ -1,4 +1,4 @@
-# Phase 1.1 検証と引き継ぎ
+# PayPay取込の受け入れと引き継ぎ
 
 ## テスト仕様
 
@@ -29,4 +29,4 @@
 - ソースは `src/csv-import.ts` と `src/import-store.ts`。UIと通信は `src/import-ui.ts`、`ui/`。Windows端末保護の実装は `src/windows-store.ts`、`scripts/protect-store.ps1`。
 - PayPayはスマホ確定CSVと未確定額転記を正式経路にする。PCブラウザ認証・未確定明細の自動取得は対象外。
 - Phase 2への移行判断は保留。三井住友・楽天では確定月の本人照合が済んだ。自動操作の許容根拠と、未確定明細の取得範囲は確認待ち。
-- Phase 2では検証済み方式の再現性を固め、Phase 3ではv1と取込記録の履歴を明示的に移行する。Phase 4では正式デスクトップUIからこの取込処理を再利用。Phase 5の予測は予約済みの出所を使い、実測の小計から除外する。
+- 後続作業の順序は [ロードマップ](../STATUS.md#ロードマップ) を参照。

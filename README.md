@@ -43,4 +43,4 @@ npm.cmd run build
 
 再起動後に履歴が空の場合は、`.\scripts\run.ps1 import-ui --local` を実行し、その起動で表示されたURLを開く。実CSVを保存するときは、画面上部に「Windowsユーザーで暗号化してローカルに保存します。」と表示されることを確認し、プレビューから保存して「端末に保存しました。」を確認する。`--memory` で取り込んだ記録はその起動中だけ参照できる。端末に保存する場合は、元のCSVを `--local` で取り込み直す。
 
-[開発設計とデータモデル](docs/design-v1.1.md) · [Phase 1.1 検証と引き継ぎ](docs/phase1.1-handoff.md) · [Phase 1 検証報告](docs/phase1-report.md) · [規約台帳](docs/provider-policy.md) · [会社別確認票](docs/provider-matrix.md)
+[開発設計とデータモデル](docs/design-v1.1.md) · [PayPay取込の受け入れと引き継ぎ](docs/paypay-import-acceptance.md) · [カード明細取得の検証報告](docs/card-acquisition-verification.md) · [規約台帳](docs/provider-policy.md) · [会社別確認票](docs/provider-matrix.md)

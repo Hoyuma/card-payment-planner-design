@@ -1,6 +1,6 @@
 # 開発状況
 
-更新日 2026-12-10 JST。次のセッションではこのファイル、[ADR](docs/adr/README.md)、[受け入れ手順](docs/phase1.1-handoff.md)の順に確認する。
+更新日 2026-12-10 JST。次のセッションではこのファイル、[ADR](docs/adr/README.md)、[受け入れ手順](docs/paypay-import-acceptance.md)の順に確認する。
 
 ## 確認済み
 
@@ -18,4 +18,14 @@
 2. 三井住友カードと楽天カードは自動取得の許容根拠と、CSVの補助行・未確定明細の未確認項目を整理する。ゲートは両社とも PENDING。
 3. 上記の結果を受けてADRの保留事項を判断する。Phase 2への移行判断は保留。
 
-詳細な確認方法は [Phase 1.1 検証と引き継ぎ](docs/phase1.1-handoff.md) を参照。
+詳細な確認方法は [PayPay取込の受け入れと引き継ぎ](docs/paypay-import-acceptance.md) を参照。
+
+## ロードマップ
+
+| Phase | 目的 | 関連する作業と現在地 |
+| --- | --- | --- |
+| Phase 1 | 明細取得方式の調査とオフライン基盤 | オフライン基盤、[PayPayの実カード受け入れ](docs/paypay-import-acceptance.md)、[各社の手動CSV・明細画面の検証](docs/card-acquisition-verification.md)。手動調査は確認範囲で一区切り。 |
+| Phase 2 | 検証済み取得方式の再現性を確保 | [取得方式の選定と移行判断](docs/adr/0002-pending-validation.md)は保留。 |
+| Phase 3 | 既存データの移行 | v1と取込記録の履歴の明示的な移行を予定。 |
+| Phase 4 | デスクトップ画面の整備 | 既存の取込処理を正式デスクトップ画面で再利用する予定。 |
+| Phase 5 | 支払予測 | 予測専用の取得元を使用し、実測の小計から除外する予定。 |
