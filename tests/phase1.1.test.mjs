@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { decodeCsv, demoProfile, inspectCsv, prepareCsv, prepareManual, readProfile } from '../dist/csv-import.js';
+import { decodeCsv, demoProfile, inspectCsv, inspectCsvStructure, prepareCsv, prepareManual, readProfile } from '../dist/csv-import.js';
 import { accountId, diskStore, hasDuplicate, memoryStore, selection } from '../dist/import-store.js';
 import { windowsStore } from '../dist/windows-store.js';
 import { startImportUi } from '../dist/import-ui.js';
@@ -90,6 +90,12 @@ test('synthetic SMBC CSV reproduces mixed widths and undated amount rows', () =>
     ]);
     assert.equal(decodeCsv(mixed, 'auto').encoding, 'shift_jis');
     assert.throws(() => inspectCsv(mixed, 'auto'), /CSV_FORMAT/);
+    const structure = inspectCsvStructure(mixed, 'auto');
+    assert.equal(structure.encoding, 'shift_jis');
+    assert.deepEqual(structure.records.map(row => [row.columns, row.firstField]), [
+        [3, 'other'], [7, 'date_like'], [7, 'blank'], [7, 'date_like'], [7, 'blank'],
+    ]);
+    assert.deepEqual(structure.records[2].populatedColumns, [2, 3]);
 });
 
 test('synthetic Rakuten CSV passes structure checks with continuation and missing payment cells', () => {
@@ -104,6 +110,8 @@ test('synthetic Rakuten CSV passes structure checks with continuation and missin
     ];
     const bytes = Buffer.from('\uFEFF' + body.map(row => row.join(',')).join('\r\n') + '\r\n');
     assert.deepEqual(inspectCsv(bytes, 'auto'), { headers, count: 4, encoding: 'utf-8', suggestedColumns: null });
+    assert.deepEqual(inspectCsvStructure(bytes, 'auto').records.slice(2).map(row => row.populatedColumns),
+        [[2], [1, 2, 3, 5], [1, 2, 3, 4, 5]]);
 
     // Baseline for the existing generic row mapping. This path constructs a PayPay entry.
     const profile = readProfile({
@@ -116,6 +124,31 @@ test('synthetic Rakuten CSV passes structure checks with continuation and missin
     assert.equal(snapshot.rows[1].transaction_date, null);
     assert.equal(snapshot.rows[2].amount_kind, 'purchase_only');
     assert.equal(snapshot.reconciliation.result, 'not_comparable');
+});
+
+test('CSV structure CLI reports only shape and suppresses cell values and paths on errors', () => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'cpp-csv-structure-'));
+    const path = join(sandbox, 'private-example.csv');
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const run = () => spawnSync(process.execPath, [cli, 'inspect-csv-structure', path, 'utf-8'], { encoding: 'utf8' });
+    try {
+        writeFileSync(path, 'synthetic-date,synthetic-shop,synthetic-total\r\n2026/11/02,"架空,店舗\n続き",987654\r\n');
+        const result = run();
+        assert.equal(result.status, 0);
+        assert.equal(result.stderr, '');
+        assert.deepEqual(JSON.parse(result.stdout), { encoding: 'utf-8', records: [
+            { record: 1, columns: 3, firstField: 'other', populatedColumns: [1, 2, 3] },
+            { record: 2, columns: 3, firstField: 'date_like', populatedColumns: [1, 2, 3] },
+        ] });
+
+        writeFileSync(path, 'date,shop\n2026/11/02,"synthetic-unclosed-cell\n');
+        const malformed = run();
+        assert.equal(malformed.status, 2);
+        assert.equal(malformed.stdout, '');
+        assert.equal(malformed.stderr.trim(), 'CSV_FORMAT');
+    } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+    }
 });
 
 test('observed PayPay card header suggests columns and uses the payment date for the month', () => {

@@ -8,6 +8,7 @@
 | [0002](0002-pending-validation.md) | 検討中 | 対応フォーマットの拡張、現在額の理由表示、保存後の訂正方式、自動取得と経路追加の条件 |
 | [20261210-roadmap-naming](20261210-roadmap-naming.md) | 採用 | 内容に基づく命名とロードマップでのPhase管理 |
 | [20261210-verified-manual-acquisition](20261210-verified-manual-acquisition.md) | 採用 | 検証済みのPayPay手動経路から再現性確認を開始 |
+| [20261210-local-csv-structure](20261210-local-csv-structure.md) | 採用 | 明細の値を出力せずに端末内でCSVの構造を確認 |
 
 方針が変わる場合は経緯を残して状態を更新し、影響を受ける文書を同じ変更で更新する。
 
