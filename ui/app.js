@@ -240,10 +240,23 @@ formElement.addEventListener('submit', event => {
         }
         if (preview.rows.length) table(get('rows'), ['利用日', '利用先（最大30行）', '利用額', '当月支払額'],
             preview.rows.map(row => [row.transaction_date, row.merchant, yen(row.original_amount_yen), yen(row.payment_amount_yen)]));
-        const message = preview.duplicate ? 'この請求単位・月には同じCSVを取り込み済みです。'
-            : preview.selected ? 'この金額を現在額として反映します。'
-                : '保存後もこの金額は現在額に反映されません。確認日時と確定状態を確認してください。';
-        notice(message);
+        const reason = {
+            selected: '保存すると、この金額が現在額に反映される見込みです。',
+            missing_total: '公式請求額が未入力のため、現在額に反映されません。公式アプリの請求額を確認してください。',
+            unknown_observation: '確認日時が不明のため、既存の現在額を維持します。公式アプリで請求額を確認した日時を入力してください。',
+            older_observation: '確認日時が現在額の記録より古いため、既存の現在額を維持します。履歴と公式アプリで確認した日時を照合してください。',
+            lower_priority: '請求状態または取得方法の優先度が既存の記録より低いため、既存の現在額を維持します。公式アプリの確定状態と履歴の取得方法を確認してください。',
+            same_observation: '確認日時と優先度が同じため、既存の現在額を維持します。履歴と今回の確認日時を照合してください。',
+            ineligible: '現在額として採用できない記録です。公式請求額と請求単位を確認してください。',
+            superseded: '履歴内の別の記録が現在額に採用されます。履歴の確認日時と確定状態を確認してください。',
+            duplicate: 'この請求単位・月には同じCSVを取り込み済みです。請求額や確認日時を変更しても再保存できません。',
+        }[preview.selectionReason];
+        notice(reason);
+        if (preview.headers && pendingToken) {
+            const warning = document.createElement('p');
+            warning.textContent = '保存前に公式アプリと請求額・確認日時を照合してください。同じCSVの再取込で保存内容を訂正することはできません。修正する場合は取り消して入力し直してください。';
+            detail.append(warning);
+        }
     });
 });
 get('commit').addEventListener('click', () => void action(async () => {
