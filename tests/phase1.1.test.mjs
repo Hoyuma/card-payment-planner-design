@@ -81,6 +81,43 @@ test('PayPay transaction history is rejected during inspection and import', () =
     assert.throws(() => load(history), /PAYPAY_TRANSACTION_HISTORY/);
 });
 
+test('synthetic SMBC CSV reproduces mixed widths and undated amount rows', () => {
+    // 93fa967b encodes 日本 in Windows-31J. All other cells use synthetic ASCII values.
+    const mixed = Buffer.concat([
+        Buffer.from('billing-month,account,example\r\n2026/11/01,'),
+        Buffer.from('93fa967b', 'hex'),
+        Buffer.from(',1200,,,,\r\n,auxiliary,300,,,,\r\n2026/11/02,example-shop,800,,,,\r\n,total,2300,,,,\r\n'),
+    ]);
+    assert.equal(decodeCsv(mixed, 'auto').encoding, 'shift_jis');
+    assert.throws(() => inspectCsv(mixed, 'auto'), /CSV_FORMAT/);
+});
+
+test('synthetic Rakuten CSV passes structure checks with continuation and missing payment cells', () => {
+    const headers = ['利用日', '利用店名', '利用金額', '当月請求額', '支払方法', '補助1',
+        '補助2', '補助3', '補助4', '補助5', '補助6', '補助7'];
+    const body = [
+        headers,
+        ['2026/11/01', '架空店舗', '1000', '1000', '一括', '', '', '', '', '', '', ''],
+        ['', '架空店舗の続き', '', '', '', '', '', '', '', '', '', ''],
+        ['2026/11/02', '架空リボ利用', '5000', '', 'リボ', '', '', '', '', '', '', ''],
+        ['2026/11/03', '架空の0円請求', '100', '0', '一括', '', '', '', '', '', '', ''],
+    ];
+    const bytes = Buffer.from('\uFEFF' + body.map(row => row.join(',')).join('\r\n') + '\r\n');
+    assert.deepEqual(inspectCsv(bytes, 'auto'), { headers, count: 4, encoding: 'utf-8', suggestedColumns: null });
+
+    // Baseline for the existing generic row mapping. This path constructs a PayPay entry.
+    const profile = readProfile({
+        headers,
+        columns: { date: '利用日', merchant: '利用店名', original: '利用金額', payment: '当月請求額' },
+        complete: true,
+    });
+    const snapshot = load(bytes, { total: '1000' }, profile).snapshot;
+    assert.deepEqual(snapshot.rows.map(row => row.payment_amount_yen), [1000, null, null, 0]);
+    assert.equal(snapshot.rows[1].transaction_date, null);
+    assert.equal(snapshot.rows[2].amount_kind, 'purchase_only');
+    assert.equal(snapshot.reconciliation.result, 'not_comparable');
+});
+
 test('observed PayPay card header suggests columns and uses the payment date for the month', () => {
     const inspection = inspectCsv(paypayBill, 'utf-8');
     const profile = readProfile({ headers: inspection.headers, columns: inspection.suggestedColumns, complete: false });
