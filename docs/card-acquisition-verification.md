@@ -17,7 +17,7 @@
 
 [規約台帳](provider-policy.md) に自動操作の方式別状態を記録。3社とも PENDING。実画面・認証・実明細・会社別CSVとの突合結果はいずれも NOT_TESTED。DOMのラベル・パス・列定義は UNVERIFIED。
 
-次は Phase 1B の本人による手動調査。[会社別取得仕様](provider-matrix.md) の確認票を使う。再開時は `.\scripts\run.ps1 doctor` で環境とゲート状態を確認する。Phase 2 の方式選定は Phase 1 全体の結果を受けて判断する。
+基礎実装時点では、次の作業として本人による手動調査を予定していた。現在の対象経路は [手動経路の決定](adr/20261210-verified-manual-acquisition.md) を参照。
 
 ## 2026-12-10 JST — 手動CSV取得とPayPay取込の検証
 

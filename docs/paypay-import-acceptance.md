@@ -34,5 +34,5 @@
 
 - ソースは `src/csv-import.ts` と `src/import-store.ts`。UIと通信は `src/import-ui.ts`、`ui/`。Windows端末保護の実装は `src/windows-store.ts`、`scripts/protect-store.ps1`。
 - PayPayはスマホ確定CSVと未確定額転記を正式経路にする。PCブラウザ認証・未確定明細の自動取得は対象外。
-- Phase 2への移行判断は保留。[手動経路での移行条件](adr/0002-pending-validation.md#手動経路での移行条件) を経路ごとに確認する。三井住友・楽天の自動取得ゲートは `PENDING`。
+- [検証済みのPayPay手動経路](adr/20261210-verified-manual-acquisition.md) から再現性確認を開始する。経路の追加は [ADR 0002](adr/0002-pending-validation.md#手動経路での移行条件) に従う。三井住友・楽天の自動取得ゲートは `PENDING`。
 - 後続作業の順序は [ロードマップ](../STATUS.md#ロードマップ) を参照。
