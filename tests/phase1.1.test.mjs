@@ -82,41 +82,44 @@ test('PayPay transaction history is rejected during inspection and import', () =
 });
 
 test('synthetic SMBC CSV reproduces mixed widths and undated amount rows', () => {
-    // 93fa967b encodes 日本 in Windows-31J. All other cells use synthetic ASCII values.
+    // 93fa967b encodes 日本 in Windows-31J.
     const mixed = Buffer.concat([
-        Buffer.from('billing-month,account,example\r\n2026/11/01,'),
+        Buffer.from('example-addressee,example-account,example-card\r\n2026/11/01,'),
         Buffer.from('93fa967b', 'hex'),
-        Buffer.from(',1200,,,,\r\n,auxiliary,300,,,,\r\n2026/11/02,example-shop,800,,,,\r\n,total,2300,,,,\r\n'),
+        Buffer.from(',1200,0,0,1200,\r\n,'),
+        Buffer.from('838a837b', 'hex'), // リボ
+        Buffer.from(',,,,300,balance-note\r\n,example-note,,,,,\r\n2026/11/02,example-shop,800,0,0,800,\r\n,,,,,2300,\r\n'),
     ]);
     assert.equal(decodeCsv(mixed, 'auto').encoding, 'shift_jis');
     assert.throws(() => inspectCsv(mixed, 'auto'), /CSV_FORMAT/);
     const structure = inspectCsvStructure(mixed, 'auto');
     assert.equal(structure.encoding, 'shift_jis');
     assert.deepEqual(structure.records.map(row => [row.columns, row.firstField]), [
-        [3, 'other'], [7, 'date_like'], [7, 'blank'], [7, 'date_like'], [7, 'blank'],
+        [3, 'other'], [7, 'date_like'], [7, 'blank'], [7, 'blank'], [7, 'date_like'], [7, 'blank'],
     ]);
-    assert.deepEqual(structure.records[2].populatedColumns, [2, 3]);
+    assert.deepEqual(structure.records[2].populatedColumns, [2, 6, 7]);
+    assert.deepEqual(structure.records.at(-1).populatedColumns, [6]);
 });
 
 test('synthetic Rakuten CSV passes structure checks with continuation and missing payment cells', () => {
-    const headers = ['利用日', '利用店名', '利用金額', '当月請求額', '支払方法', '補助1',
-        '補助2', '補助3', '補助4', '補助5', '補助6', '補助7'];
+    const headers = ['利用日', '利用店名・商品名', '利用者', '支払方法', '利用金額', '手数料/利息',
+        '支払総額', '支払月', '支払金額欄', '当月請求額', '繰越残高欄', '請求欄'];
     const body = [
         headers,
-        ['2026/11/01', '架空店舗', '1000', '1000', '一括', '', '', '', '', '', '', ''],
+        ['2026/11/01', '架空店舗', '架空利用者', '一括', '1000', '0', '1000', '2026/12', '1000', '1000', '0', ''],
         ['', '架空店舗の続き', '', '', '', '', '', '', '', '', '', ''],
-        ['2026/11/02', '架空リボ利用', '5000', '', 'リボ', '', '', '', '', '', '', ''],
-        ['2026/11/03', '架空の0円請求', '100', '0', '一括', '', '', '', '', '', '', ''],
+        ['2026/11/02', '架空リボ利用', '架空利用者', 'リボ払い', '5000', '', '', '2026/12', '', '', '', ''],
+        ['2026/11/03', '架空の0円請求', '架空利用者', '一括', '100', '0', '100', '2026/12', '100', '0', '0', ''],
     ];
     const bytes = Buffer.from('\uFEFF' + body.map(row => row.join(',')).join('\r\n') + '\r\n');
     assert.deepEqual(inspectCsv(bytes, 'auto'), { headers, count: 4, encoding: 'utf-8', suggestedColumns: null });
     assert.deepEqual(inspectCsvStructure(bytes, 'auto').records.slice(2).map(row => row.populatedColumns),
-        [[2], [1, 2, 3, 5], [1, 2, 3, 4, 5]]);
+        [[2], [1, 2, 3, 4, 5, 8], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]);
 
     // Baseline for the existing generic row mapping. This path constructs a PayPay entry.
     const profile = readProfile({
         headers,
-        columns: { date: '利用日', merchant: '利用店名', original: '利用金額', payment: '当月請求額' },
+        columns: { date: '利用日', merchant: '利用店名・商品名', original: '利用金額', payment: '当月請求額' },
         complete: true,
     });
     const snapshot = load(bytes, { total: '1000' }, profile).snapshot;
